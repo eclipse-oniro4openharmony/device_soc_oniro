@@ -114,6 +114,16 @@ static int OhosUsageToAndroid(uint64_t ohosUsage)
     if (ohosUsage & (1ULL << 13)) androidUsage |= GRALLOC_USAGE_HW_CAMERA_WRITE;  /* HBM_USE_CAMERA_WRITE */
     if (ohosUsage & (1ULL << 14)) androidUsage |= GRALLOC_USAGE_HW_VIDEO_ENCODER; /* HBM_USE_VIDEO_ENCODER */
     if (ohosUsage & (1ULL << 16)) androidUsage |= GRALLOC_USAGE_SW_READ_OFTEN;    /* HBM_USE_CPU_READ_OFTEN */
+    /*
+     * CPU_READ together with MEM_MMZ_CACHE asks for a cached CPU mapping (the
+     * caller invalidates the cache before reading, e.g. av_codec's encoders
+     * and RSUniRenderUtil::FlushDmaSurfaceBuffer).  SW_READ_RARELY gives an
+     * uncached mapping on MediaTek gralloc, where reading a 1080x2400 RGBA
+     * screen-capture frame took ~12 ms.
+     */
+    if ((ohosUsage & (1ULL << 0)) && (ohosUsage & (1ULL << 5))) {
+        androidUsage = (androidUsage & ~GRALLOC_USAGE_SW_READ_MASK) | GRALLOC_USAGE_SW_READ_OFTEN;
+    }
 
     /* Ensure GPU-renderable buffers have HW access and SW_READ/WRITE so the
      * OHOS buffer queue can CPU-map them via hybris_gralloc_lock in Mmap. */

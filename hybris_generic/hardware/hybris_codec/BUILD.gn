@@ -142,6 +142,25 @@ ohos_executable("avframe_dump") {
   part_name = "hybris_generic_soc"
 }
 
+# Bring-up tool: records the screen with AVScreenCapture's file mode (the
+# screen-recorder path through the AVC encoder) to measure its frame rate
+# (see test/screencap_probe.cpp).
+ohos_executable("screencap_probe") {
+  sources = [ "test/screencap_probe.cpp" ]
+  external_deps = [
+    "audio_framework:audio_client",
+    "av_codec:av_codec_client",
+    "c_utils:utils",
+    "graphic_surface:surface",
+    "player_framework:media_client",
+  ]
+  install_enable = true
+  install_images = [ "system" ]
+  module_install_dir = "bin"
+  subsystem_name = "oniro_soc_products"
+  part_name = "hybris_generic_soc"
+}
+
 group("hybris_codec_model") {
   deps = [
     ":avcenc_ohos",
@@ -149,5 +168,6 @@ group("hybris_codec_model") {
     ":avframe_dump",
     ":hevc_mkclip",
     ":hevcdec_ohos",
+    ":screencap_probe",
   ]
 }

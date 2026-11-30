@@ -37,7 +37,8 @@
           "common_event_service",
           "ability_base",
           "av_codec",
-          "media_foundation"
+          "media_foundation",
+          "player_framework"
         ],
         "third_party": [
           "libhybris",
