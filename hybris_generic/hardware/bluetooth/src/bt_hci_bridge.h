@@ -21,6 +21,10 @@
 namespace OHOS {
 namespace HybrisBt {
 
+/* True when the device configuration (init.<device>.cfg) selects this
+ * backend: hybris.bt.backend=hal. */
+bool HciBridgeWanted();
+
 /*
  * Opens the bridge: asks the HAL to initialise the controller and returns,
  * in fd, one end of a stream that carries H4 framing both ways. Returns

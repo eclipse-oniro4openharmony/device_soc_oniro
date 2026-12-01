@@ -21,11 +21,11 @@
  * and sensors enumerated with the SENSOR_INFO ioctl. Raw values are integers
  * scaled by the per-sensor `gain` reported in sensor_info.
  *
- * Devices without /dev/hf_manager (the Pixel 6a, whose sensors sit behind
- * the AoC hub and an Android sensor HAL) are served from the Halium
- * container's SensorService instead (hybris_sensor_client.cpp). The chainload
- * loads the MTK sensor module before OHOS init, so the node's existence at
- * Init() decides the backend for the rest of the boot.
+ * Devices whose sensors sit behind an Android sensor HAL instead (the Pixel
+ * 6a's AoC hub) are served from the Halium container's SensorService
+ * (hybris_sensor_client.cpp). The device configuration selects that with
+ * hybris.sensor.backend=sensorservice: /dev/hf_manager's absence at Init()
+ * is no signal, the MTK hub creates it after sensor_host has started.
  */
 
 #include <atomic>
@@ -186,9 +186,9 @@ public:
     int32_t Init() override
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (access(HF_DEV, F_OK) != 0) {
+        if (HybrisSensor::SensorClientWanted()) {
             container_ = true;
-            HDF_LOGI("%{public}s: no %{public}s, using the container's SensorService", __func__, HF_DEV);
+            HDF_LOGI("%{public}s: using the container's SensorService", __func__);
             std::thread([this] { ContainerConnect(); }).detach();
             return HDF_SUCCESS;
         }

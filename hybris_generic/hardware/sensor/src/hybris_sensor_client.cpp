@@ -300,6 +300,13 @@ void ReaderLoop()
 
 } // namespace
 
+bool SensorClientWanted()
+{
+    char value[32] = { 0 };
+    return GetParameter("hybris.sensor.backend", "", value, sizeof(value)) > 0 &&
+        strcmp(value, "sensorservice") == 0;
+}
+
 bool SensorClientConnect(std::vector<ContainerSensor> &sensors, ContainerEventSink sink, void *ctx)
 {
     State &s = S();

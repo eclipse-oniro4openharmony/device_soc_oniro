@@ -15,8 +15,8 @@
  * limitations under the License.
  *
  * Bluetooth vendor library for hybris_generic: the MediaTek connsys
- * controller behind /dev/stpbt, or, where that node does not exist, the
- * Halium container's Bluetooth HAL (bt_hci_bridge.cpp: the Pixel 6a's
+ * controller behind /dev/stpbt, or, where the device configuration selects
+ * it (hybris.bt.backend=hal), the Halium container's Bluetooth HAL (bt_hci_bridge.cpp: the Pixel 6a's
  * BCM4389, whose HAL owns the UART, firmware and power). The rest of this
  * comment is about the MediaTek path.
  *
@@ -376,10 +376,10 @@ int VendorInit(const BtVendorCallbacksT *cb, unsigned char *localBdaddr)
         return -1;
     }
     g_callbacks = cb;
-    g_bridge = access(STPBT_DEV, F_OK) != 0;
+    g_bridge = OHOS::HybrisBt::HciBridgeWanted();
     if (g_bridge) {
         /* The HAL programs the controller's address itself. */
-        LOGI("init: no %{public}s, using the container's Bluetooth HAL", STPBT_DEV);
+        LOGI("init: using the container's Bluetooth HAL");
         return 0;
     }
     g_haveBdaddr = false;

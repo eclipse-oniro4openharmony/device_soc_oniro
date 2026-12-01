@@ -388,6 +388,12 @@ AIBinder *WaitForHal()
 
 } // namespace
 
+bool HciBridgeWanted()
+{
+    char value[16] = { 0 };
+    return GetParameter("hybris.bt.backend", "", value, sizeof(value)) > 0 && strcmp(value, "hal") == 0;
+}
+
 bool HciBridgeOpen(int &stackFd)
 {
     State &s = S();

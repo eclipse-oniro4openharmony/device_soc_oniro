@@ -51,6 +51,10 @@ struct ContainerEvent {
 
 using ContainerEventSink = void (*)(const ContainerEvent &event, void *ctx);
 
+/* True when the device configuration (init.<device>.cfg) selects this
+ * backend: hybris.sensor.backend=sensorservice. */
+bool SensorClientWanted();
+
 /*
  * Connects to the Halium container's sensor service, reads its sensor list
  * and opens an event queue whose samples go to `sink` on a thread of our
