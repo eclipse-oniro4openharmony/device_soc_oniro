@@ -96,7 +96,10 @@ const NdkApi *LoadNdkApi()
     auto startPool = binder ? reinterpret_cast<StartPoolFn>(
         HybrisDlsym(binder, "ABinderProcess_startThreadPool")) : nullptr;
     if (setMax != nullptr && startPool != nullptr) {
-        constexpr uint32_t BINDER_THREADS = 4;
+        // Same count as EnsureCameraServiceProxy, which runs after us where
+        // it hosts media.camera.proxy (the Plinius): libbinder aborts when a
+        // started pool is shrunk ("cannot be shrunk after starting").
+        constexpr uint32_t BINDER_THREADS = 2;
         (void)setMax(BINDER_THREADS);
         startPool();
     } else {
