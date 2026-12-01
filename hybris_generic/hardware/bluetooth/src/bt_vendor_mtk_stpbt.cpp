@@ -15,7 +15,10 @@
  * limitations under the License.
  *
  * Bluetooth vendor library for hybris_generic: the MediaTek connsys
- * controller behind /dev/stpbt.
+ * controller behind /dev/stpbt, or, where that node does not exist, the
+ * Halium container's Bluetooth HAL (bt_hci_bridge.cpp: the Pixel 6a's
+ * BCM4389, whose HAL owns the UART, firmware and power). The rest of this
+ * comment is about the MediaTek path.
  *
  * The OHOS HCI HDI (drivers/peripheral/bluetooth/hci) dlopens
  * libbt_vendor.z.so and asks it for HCI channel fds.  On MediaTek's connac
@@ -62,6 +65,7 @@
 #include <hilog/log.h>
 
 #include "ohos_bt_vendor_lib.h"
+#include "bt_hci_bridge.h"
 
 #undef LOG_DOMAIN
 #undef LOG_TAG
@@ -92,6 +96,7 @@ constexpr uint8_t EVT_CMD_STATUS = 0x0F;
 constexpr uint16_t MTK_OP_SET_BDADDR = 0xFC1A;
 
 const BtVendorCallbacksT *g_callbacks = nullptr;
+bool g_bridge = false; /* no /dev/stpbt: HCI through the container's HAL */
 uint8_t g_bdaddr[BD_ADDR_LEN];
 bool g_haveBdaddr = false;
 int g_fd = -1;
@@ -259,6 +264,18 @@ int OpenChannel(int *channels)
         g_fd = -1;
     }
 
+    if (g_bridge) {
+        int stackFd = -1;
+        if (!OHOS::HybrisBt::HciBridgeOpen(stackFd)) {
+            return -1;
+        }
+        g_fd = stackFd;
+        for (int i = 0; i < HCI_MAX_CHANNEL; i++) {
+            channels[i] = stackFd;
+        }
+        return 1; /* H4 on one stream, as with /dev/stpbt */
+    }
+
     int fd = -1;
     for (int i = 0; i < OPEN_RETRIES; i++) {
         fd = open(STPBT_DEV, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
@@ -298,8 +315,25 @@ void StopInitReport()
     }
 }
 
+/* The HAL reports initializationComplete asynchronously, after the
+ * firmware download, which also keeps initCb clear of the stack's alarm. */
+void BridgeInitDone(bool ok)
+{
+    const BtVendorCallbacksT *cb = g_callbacks;
+    if (g_fd < 0 || cb == nullptr || cb->initCb == nullptr) {
+        return; /* closed meanwhile */
+    }
+    LOGI("init done through the HAL (%{public}s)", ok ? "success" : "fail");
+    cb->initCb(ok ? BTC_OP_RESULT_SUCCESS : BTC_OP_RESULT_FAIL);
+}
+
 void StartInitReport()
 {
+    if (g_bridge) {
+        OHOS::HybrisBt::HciBridgeReportInit(BridgeInitDone,
+            static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(INIT_REPORT_DELAY).count()));
+        return;
+    }
     StopInitReport();
     g_initCancel = false;
     bool ok = g_fd >= 0;
@@ -320,6 +354,14 @@ void StartInitReport()
 void CloseChannel()
 {
     StopInitReport();
+    if (g_bridge) {
+        if (g_fd >= 0) {
+            close(g_fd);
+            g_fd = -1;
+        }
+        OHOS::HybrisBt::HciBridgeClose();
+        return;
+    }
     if (g_fd >= 0) {
         close(g_fd); /* the driver powers connsys BT off here */
         g_fd = -1;
@@ -334,6 +376,12 @@ int VendorInit(const BtVendorCallbacksT *cb, unsigned char *localBdaddr)
         return -1;
     }
     g_callbacks = cb;
+    g_bridge = access(STPBT_DEV, F_OK) != 0;
+    if (g_bridge) {
+        /* The HAL programs the controller's address itself. */
+        LOGI("init: no %{public}s, using the container's Bluetooth HAL", STPBT_DEV);
+        return 0;
+    }
     g_haveBdaddr = false;
     if (localBdaddr != nullptr && AddressUsable(localBdaddr)) {
         memcpy(g_bdaddr, localBdaddr, BD_ADDR_LEN);

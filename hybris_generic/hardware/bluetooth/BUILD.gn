@@ -23,8 +23,57 @@ group("bt_vendor_model") {
 # blue_host) dlopens as libbt_vendor.z.so for BLUETOOTH_VENDOR_LIB_INTERFACE.
 # MediaTek connsys: the kernel driver behind /dev/stpbt does the firmware
 # bring-up, so this only opens the H4 channel and sets the device address.
+ril_dir = "../ril"
+
+# HCI over the container's IBluetoothHci, hand-marshalled on the RIL
+# bridge's libbinder_ndk shim (compiled again here: bluetooth_host is its
+# own process with its own slot table).
+ohos_source_set("bt_hci_bridge") {
+  sources = [
+    "$ril_dir/binder_ndk_shim/binder_ndk_trampolines.S",
+    "$ril_dir/binder_ndk_shim/hybris_binder_ndk.cpp",
+    "$ril_dir/src/hybris_ril_dl.cpp",
+    "src/bt_hci_bridge.cpp",
+  ]
+
+  include_dirs = [
+    "$ril_dir/binder_ndk_shim",
+    "$ril_dir/include",
+    "$ril_dir/android_binder_ndk/include_ndk",
+    "$ril_dir/android_binder_ndk/include_cpp",
+    "$ril_dir/android_binder_ndk/include_platform",
+  ]
+
+  # Bionic-isms and the @VintfStability switch, see binder_ndk_compat.h.
+  cflags_cc = [
+    "-include",
+    rebase_path("$ril_dir/android_binder_ndk/binder_ndk_compat.h",
+                root_build_dir),
+    "-Wno-error",
+  ]
+
+  defines = [
+    "HYBRIS_RIL_LOG_DOMAIN=0xD002564",
+    "HYBRIS_RIL_LOG_TAG=\"HybrisBt\"",
+  ]
+
+  external_deps = [
+    "hilog:libhilog",
+    "init:libbegetutil",
+  ]
+
+  part_name = "hybris_generic_soc"
+  subsystem_name = "oniro_soc_products"
+}
+
 ohos_shared_library("libbt_vendor") {
   sources = [ "src/bt_vendor_mtk_stpbt.cpp" ]
+
+  deps = [ ":bt_hci_bridge" ]
+
+  # Never unmapped: the container's binder threads run our callback code
+  # for the life of the process.
+  ldflags = [ "-Wl,-z,nodelete" ]
 
   include_dirs =
       [ "//drivers/peripheral/bluetooth/hci/hdi_service/implement" ]
