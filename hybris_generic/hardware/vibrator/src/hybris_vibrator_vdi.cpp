@@ -196,26 +196,18 @@ int32_t WriteSysfs(const char *file, const std::string &value)
 
 class HybrisVibratorVdi : public IVibratorInterfaceVdi {
 public:
+    /* The backend may not exist yet when the host starts: the Pixel 6a's
+     * cs40l26 registers its input device only once its DSP firmware has
+     * loaded, after vibrator_host is up. Init() never fails for that; the
+     * entry points retry until a backend turns up. */
     int32_t Init() override
     {
-        for (const VibNodes &candidate : VIB_NODE_CANDIDATES) {
-            if (!NodeExists(candidate.activate)) {
-                continue;
-            }
-            nodes_ = candidate;
-            HDF_LOGI("%{public}s: using %{public}s/{%{public}s,%{public}s}",
-                __func__, VIB_DIR, nodes_.duration, nodes_.activate);
-            return HDF_SUCCESS;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!EnsureBackendLocked()) {
+            HDF_LOGW("%{public}s: no vibrator node under %{public}s and no force-feedback device yet, "
+                "will retry on use", __func__, VIB_DIR);
         }
-        std::string ffName;
-        ffFd_ = OpenFfDevice(ffName);
-        if (ffFd_ >= 0) {
-            HDF_LOGI("%{public}s: using force-feedback device %{public}s", __func__, ffName.c_str());
-            return HDF_SUCCESS;
-        }
-        HDF_LOGE("%{public}s: no vibrator node under %{public}s and no force-feedback device (%{public}d)",
-            __func__, VIB_DIR, errno);
-        return HDF_FAILURE;
+        return HDF_SUCCESS;
     }
 
     int32_t StartOnce(uint32_t duration) override
@@ -259,6 +251,9 @@ public:
         }
         std::lock_guard<std::mutex> lock(mutex_);
         running_ = false;
+        if (!EnsureBackendLocked()) {
+            return HDF_SUCCESS; /* nothing can be running */
+        }
         if (ffFd_ >= 0) {
             return ffPlaying_ < 0 ? HDF_SUCCESS : FfPlayLocked(ffPlaying_, false);
         }
@@ -341,6 +336,31 @@ public:
     }
 
 private:
+    bool EnsureBackendLocked()
+    {
+        if (haveBackend_) {
+            return true;
+        }
+        for (const VibNodes &candidate : VIB_NODE_CANDIDATES) {
+            if (!NodeExists(candidate.activate)) {
+                continue;
+            }
+            nodes_ = candidate;
+            haveBackend_ = true;
+            HDF_LOGI("%{public}s: using %{public}s/{%{public}s,%{public}s}",
+                __func__, VIB_DIR, nodes_.duration, nodes_.activate);
+            return true;
+        }
+        std::string ffName;
+        ffFd_ = OpenFfDevice(ffName);
+        if (ffFd_ >= 0) {
+            haveBackend_ = true;
+            HDF_LOGI("%{public}s: using force-feedback device %{public}s", __func__, ffName.c_str());
+            return true;
+        }
+        return false;
+    }
+
     int32_t BuzzLocked(uint32_t durationMs)
     {
         /* duration=0 must still succeed (HATS 0300). Don't arm the motor for
@@ -348,6 +368,10 @@ private:
          * anyway would replay whatever duration was set last. */
         if (durationMs == 0) {
             return HDF_SUCCESS;
+        }
+        if (!EnsureBackendLocked()) {
+            HDF_LOGE("%{public}s: no vibrator backend", __func__);
+            return HDF_FAILURE;
         }
         if (ffFd_ >= 0) {
             return FfBuzzLocked(durationMs);
@@ -421,6 +445,7 @@ private:
     std::mutex mutex_;
     bool running_ = false;
     VibNodes nodes_ = VIB_NODES_STD;
+    bool haveBackend_ = false;
     int ffFd_ = -1;
     int ffIds_[2] = { -1, -1 };  /* uploaded long / short effects */
     int ffPlaying_ = -1;
