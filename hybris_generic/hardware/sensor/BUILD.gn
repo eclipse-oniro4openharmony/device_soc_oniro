@@ -23,8 +23,39 @@ group("sensor_vdi_model") {
 # hdi_impl) — the Halium kernel has no HDF sensor drivers; sensors come
 # from the MTK sensorhub via /dev/hf_manager. Loaded by
 # libsensor_interface_service via HdfLoadVdi from /vendor/lib64/.
+ril_dir = "../ril"
+
+# The container SensorService client, loaded through libhybris with the RIL
+# bridge's loader helper.
+ohos_source_set("sensor_container_client") {
+  sources = [
+    "$ril_dir/src/hybris_ril_dl.cpp",
+    "src/hybris_sensor_client.cpp",
+  ]
+
+  include_dirs = [ "$ril_dir/include" ]
+
+  defines = [
+    "HYBRIS_RIL_LOG_DOMAIN=0xD002563",
+    "HYBRIS_RIL_LOG_TAG=\"HybrisSensor\"",
+  ]
+
+  external_deps = [
+    "hilog:libhilog",
+    "init:libbegetutil",
+  ]
+
+  part_name = "hybris_generic_soc"
+  subsystem_name = "oniro_soc_products"
+}
+
 ohos_shared_library("libhdi_sensor_impl") {
   sources = [ "src/hybris_sensor_vdi.cpp" ]
+
+  deps = [ ":sensor_container_client" ]
+
+  # Never unmapped: the reader thread runs for the life of the process.
+  ldflags = [ "-Wl,-z,nodelete" ]
 
   include_dirs = [
     "//drivers/peripheral/sensor/interfaces/v1_0",

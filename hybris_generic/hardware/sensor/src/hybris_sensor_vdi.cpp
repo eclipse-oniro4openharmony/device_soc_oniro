@@ -20,10 +20,18 @@
  * written as struct hf_manager_cmd, samples read back as hf_manager_event,
  * and sensors enumerated with the SENSOR_INFO ioctl. Raw values are integers
  * scaled by the per-sensor `gain` reported in sensor_info.
+ *
+ * Devices without /dev/hf_manager (the Pixel 6a, whose sensors sit behind
+ * the AoC hub and an Android sensor HAL) are served from the Halium
+ * container's SensorService instead (hybris_sensor_client.cpp). The chainload
+ * loads the MTK sensor module before OHOS init, so the node's existence at
+ * Init() decides the backend for the rest of the boot.
  */
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <fcntl.h>
 #include <map>
@@ -37,6 +45,7 @@
 #include <hdf_base.h>
 #include <hdf_log.h>
 #include "isensor_interface_vdi.h"
+#include "hybris_sensor_client.h"
 
 #define HDF_LOG_TAG hybris_sensor_vdi
 
@@ -119,6 +128,25 @@ constexpr SensorMapEntry SENSOR_MAP[] = {
     { 8, HDF_SENSOR_TYPE_PROXIMITY, 1, 1, 5.0f, 0.1f },
 };
 
+/* Android sensor type → OHOS, for the SensorService backend: the physical
+ * sensors only, as above (the framework runs its own fusion). */
+struct ContainerMapEntry {
+    int32_t androidType;
+    int32_t ohosType;
+    int reportCount;
+};
+constexpr ContainerMapEntry CONTAINER_MAP[] = {
+    { 1, HDF_SENSOR_TYPE_ACCELEROMETER, 3 },
+    { 2, HDF_SENSOR_TYPE_MAGNETIC_FIELD, 3 },
+    { 4, HDF_SENSOR_TYPE_GYROSCOPE, 3 },
+    { 5, HDF_SENSOR_TYPE_AMBIENT_LIGHT, 3 },
+    { 6, HDF_SENSOR_TYPE_BAROMETER, 1 },
+    { 8, HDF_SENSOR_TYPE_PROXIMITY, 1 },
+};
+/* How long the sensor SA's list request waits for the container's
+ * SensorService: the SA starts before the container does. */
+constexpr int CONTAINER_SETTLE_MAX_MS = 60000;
+
 const SensorMapEntry *FindByOhosType(int32_t ohosType)
 {
     for (const auto &e : SENSOR_MAP) {
@@ -158,6 +186,12 @@ public:
     int32_t Init() override
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (access(HF_DEV, F_OK) != 0) {
+            container_ = true;
+            HDF_LOGI("%{public}s: no %{public}s, using the container's SensorService", __func__, HF_DEV);
+            std::thread([this] { ContainerConnect(); }).detach();
+            return HDF_SUCCESS;
+        }
         /* The devhost binds this service early in boot, and /dev/hf_manager
          * may not exist or be chowned yet. Never fail Init for that — the
          * service would stay unregistered until a host restart. Open lazily
@@ -170,6 +204,9 @@ public:
 
     int32_t GetAllSensorInfo(std::vector<HdfSensorInformationVdi> &info) override
     {
+        if (container_) {
+            return GetContainerSensorInfo(info);
+        }
         std::lock_guard<std::mutex> lock(mutex_);
         /*
          * The first call is SensorIfService::Init's own, made from the driver
@@ -200,6 +237,10 @@ public:
 
     int32_t Enable(int32_t sensorId) override
     {
+        if (container_) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return ContainerEnableLocked(sensorId);
+        }
         const SensorMapEntry *e = FindByOhosType(sensorId);
         if (e == nullptr) {
             return HDF_ERR_NOT_SUPPORT;
@@ -222,6 +263,15 @@ public:
 
     int32_t Disable(int32_t sensorId) override
     {
+        if (container_) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto it = ctrHandles_.find(sensorId);
+            if (it == ctrHandles_.end()) {
+                return HDF_ERR_NOT_SUPPORT;
+            }
+            enabled_[sensorId] = false;
+            return HybrisSensor::SensorClientDisable(it->second) ? HDF_SUCCESS : HDF_FAILURE;
+        }
         const SensorMapEntry *e = FindByOhosType(sensorId);
         if (e == nullptr) {
             return HDF_ERR_NOT_SUPPORT;
@@ -236,6 +286,17 @@ public:
 
     int32_t SetBatch(int32_t sensorId, int64_t samplingInterval, int64_t reportInterval) override
     {
+        if (container_) {
+            if (samplingInterval < 0 || reportInterval < 0) {
+                return HDF_ERR_INVALID_PARAM;
+            }
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (ctrHandles_.find(sensorId) == ctrHandles_.end()) {
+                return HDF_ERR_NOT_SUPPORT;
+            }
+            batch_[sensorId] = { samplingInterval, reportInterval };
+            return enabled_[sensorId] ? ContainerEnableLocked(sensorId) : HDF_SUCCESS;
+        }
         const SensorMapEntry *e = FindByOhosType(sensorId);
         if (e == nullptr) {
             return HDF_ERR_NOT_SUPPORT;
@@ -263,7 +324,7 @@ public:
 
     int32_t SetMode(int32_t sensorId, int32_t mode) override
     {
-        if (FindByOhosType(sensorId) == nullptr) {
+        if (!Supports(sensorId)) {
             return HDF_ERR_NOT_SUPPORT;
         }
         /* Only realtime reporting exists on this hub path. */
@@ -278,7 +339,7 @@ public:
     int32_t SetOption(int32_t sensorId, uint32_t option) override
     {
         (void)option;
-        if (FindByOhosType(sensorId) == nullptr) {
+        if (!Supports(sensorId)) {
             return HDF_ERR_NOT_SUPPORT;
         }
         return HDF_SUCCESS;
@@ -320,6 +381,134 @@ public:
     }
 
 private:
+    bool Supports(int32_t sensorId)
+    {
+        if (container_) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return ctrHandles_.find(sensorId) != ctrHandles_.end();
+        }
+        return FindByOhosType(sensorId) != nullptr;
+    }
+
+    /* Same two-step contract as the hf_manager path (see GetAllSensorInfo):
+     * the bind-time call gets what is there, the SA's call waits for the
+     * container, which comes up after the SA. */
+    int32_t GetContainerSensorInfo(std::vector<HdfSensorInformationVdi> &info)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!bindListServed_) {
+            bindListServed_ = true;
+        } else if (!listSettled_) {
+            auto start = std::chrono::steady_clock::now();
+            ctrCv_.wait_for(lock, std::chrono::milliseconds(CONTAINER_SETTLE_MAX_MS), [this] { return ctrDone_; });
+            listSettled_ = true;
+            HDF_LOGI("%{public}s: %{public}zu sensors after %{public}lld ms", __func__, infoList_.size(),
+                static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - start).count()));
+        }
+        info = infoList_;
+        return HDF_SUCCESS;
+    }
+
+    void ContainerConnect()
+    {
+        std::vector<HybrisSensor::ContainerSensor> list;
+        bool ok = HybrisSensor::SensorClientConnect(list, &HybrisSensorVdi::ContainerSink, this);
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto &m : CONTAINER_MAP) {
+            const HybrisSensor::ContainerSensor *pick = nullptr;
+            for (const auto &s : list) {
+                if (s.type != m.androidType) {
+                    continue;
+                }
+                if (pick == nullptr || (pick->wakeUp && !s.wakeUp)) {
+                    pick = &s;
+                }
+            }
+            if (pick == nullptr) {
+                continue;
+            }
+            HdfSensorInformationVdi info = {};
+            info.sensorName = pick->name;
+            info.vendorName = pick->vendor;
+            info.firmwareVersion = "1.0";
+            info.hardwareVersion = std::to_string(pick->version);
+            info.sensorTypeId = m.ohosType;
+            info.sensorId = m.ohosType;
+            info.sensorHandle = { -1, m.ohosType, 0, 1 };
+            info.maxRange = pick->maxRange;
+            info.accuracy = pick->resolution;
+            info.power = pick->power;
+            info.minDelay = static_cast<int64_t>(pick->minDelayUs) * 1000;
+            info.maxDelay = pick->maxDelayUs > 0 ? static_cast<int64_t>(pick->maxDelayUs) * 1000 : 1000000000;
+            info.fifoMaxEventCount = static_cast<uint32_t>(pick->fifoMaxEventCount);
+            infoList_.push_back(info);
+            ctrHandles_[m.ohosType] = pick->handle;
+            ctrTypes_[pick->handle] = m.ohosType;
+            ctrReport_[pick->handle] = m.reportCount;
+            HDF_LOGI("%{public}s: android type %{public}d handle %{public}d -> ohos %{public}d (%{public}s)",
+                __func__, m.androidType, pick->handle, m.ohosType, pick->name.c_str());
+        }
+        if (!ok) {
+            HDF_LOGE("%{public}s: no container SensorService, no sensors", __func__);
+        }
+        ctrDone_ = true;
+        ctrCv_.notify_all();
+    }
+
+    int32_t ContainerEnableLocked(int32_t sensorId)
+    {
+        auto it = ctrHandles_.find(sensorId);
+        if (it == ctrHandles_.end()) {
+            return HDF_ERR_NOT_SUPPORT;
+        }
+        int64_t samplingNs = DEFAULT_SAMPLING_NS;
+        int64_t latencyNs = 0;
+        auto b = batch_.find(sensorId);
+        if (b != batch_.end()) {
+            if (b->second.samplingInterval > 0) {
+                samplingNs = b->second.samplingInterval;
+            }
+            latencyNs = b->second.reportInterval;
+        }
+        constexpr int64_t NS_PER_US = 1000;
+        if (!HybrisSensor::SensorClientEnable(it->second, static_cast<int32_t>(samplingNs / NS_PER_US),
+            latencyNs / NS_PER_US)) {
+            return HDF_FAILURE;
+        }
+        enabled_[sensorId] = true;
+        return HDF_SUCCESS;
+    }
+
+    static void ContainerSink(const HybrisSensor::ContainerEvent &ev, void *ctx)
+    {
+        static_cast<HybrisSensorVdi *>(ctx)->DispatchContainer(ev);
+    }
+
+    void DispatchContainer(const HybrisSensor::ContainerEvent &ev)
+    {
+        int32_t ohosType = 0;
+        int reportCount = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto t = ctrTypes_.find(ev.handle);
+            if (t == ctrTypes_.end()) {
+                return;
+            }
+            ohosType = t->second;
+            reportCount = ctrReport_[ev.handle];
+        }
+        /* light reports 3 floats, only the first (lux) is set */
+        float values[16] = {};
+        values[0] = ev.values[0];
+        if (ohosType != HDF_SENSOR_TYPE_AMBIENT_LIGHT) {
+            for (int i = 1; i < reportCount; i++) {
+                values[i] = ev.values[i];
+            }
+        }
+        Deliver(ohosType, ev.timestamp, values, reportCount);
+    }
+
     /*
      * The first sensor list has to be the whole list.  The sensor SA asks for
      * it once from OnStart, and every client that connects in the next
@@ -518,15 +707,19 @@ private:
         for (int i = 0; i < e->valueCount; i++) {
             values[i] = static_cast<float>(ev.word[i]) / static_cast<float>(gain);
         }
+        Deliver(e->ohosType, ev.timestamp, values, e->reportCount);
+    }
 
+    void Deliver(int32_t ohosType, int64_t timestamp, const float *values, int reportCount)
+    {
         HdfSensorEventsVdi event = {};
-        event.sensorId = e->ohosType;
-        event.deviceSensorInfo = { -1, e->ohosType, 0, 1 };
+        event.sensorId = ohosType;
+        event.deviceSensorInfo = { -1, ohosType, 0, 1 };
         event.version = 1;
-        event.timestamp = ev.timestamp;
+        event.timestamp = timestamp;
         event.option = 0;
         event.mode = 1; /* realtime */
-        event.dataLen = static_cast<uint32_t>(e->reportCount * sizeof(float));
+        event.dataLen = static_cast<uint32_t>(reportCount * sizeof(float));
         event.data.resize(event.dataLen);
         memcpy(event.data.data(), values, event.dataLen);
 
@@ -555,6 +748,13 @@ private:
     std::map<int32_t, bool> enabled_;
     std::vector<sptr<ISensorCallbackVdi>> callbacks_;
     std::vector<sptr<ISensorCallbackVdi>> medicalCallbacks_;
+    /* SensorService backend (no hf_manager) */
+    bool container_ = false;
+    bool ctrDone_ = false;
+    std::condition_variable ctrCv_;
+    std::map<int32_t, int32_t> ctrHandles_; /* ohos type -> android handle */
+    std::map<int32_t, int32_t> ctrTypes_;   /* android handle -> ohos type */
+    std::map<int32_t, int> ctrReport_;      /* android handle -> report floats */
 };
 
 static int32_t CreateSensorVdiInstance(struct HdfVdiBase *vdiBase)
