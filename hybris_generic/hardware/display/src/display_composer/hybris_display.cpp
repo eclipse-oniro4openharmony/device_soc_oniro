@@ -59,6 +59,14 @@ namespace DISPLAY {
 HybrisDisplay::HybrisDisplay(uint32_t devId, hwc2_compat_display_t* display, hwc2_display_t hwc2Id)
     : devId_(devId), display_(display), hwc2DisplayId_(hwc2Id)
 {
+}
+
+void HybrisDisplay::Activate()
+{
+    if (active_) {
+        return;
+    }
+    active_ = true;
     /* Turn on vsync immediately so we get timing from the start */
     hwc2_compat_display_set_vsync_enabled(display_, HWC2_VSYNC_ENABLE);
     hwc2_compat_display_set_power_mode(display_, HWC2_POWER_MODE_ON);

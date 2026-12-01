@@ -47,6 +47,12 @@ public:
     uint32_t GetDevId() const { return devId_; }
     hwc2_compat_display_t* GetHwc2Display() const { return display_; }
     hwc2_display_t GetHwc2DisplayId() const { return hwc2DisplayId_; }
+    /* Turn vsync and power on.  Not done in the constructor: a display is
+     * created from the HWC2 hotplug callback, which the HIDL composer
+     * delivers from inside registerCallback, and a nested call back into
+     * the composer from there never returns (Pixel 6a). */
+    void Activate();
+    bool IsActive() const { return active_; }
 
     /* Layer management */
     int32_t CreateLayer(const LayerInfo& info, uint32_t& layerId);
@@ -84,6 +90,7 @@ private:
     };
     std::vector<HwcMode> hwcModes_;
     bool hwcModesLoaded_{false};
+    bool active_{false};
     void LoadHwcModes();
 
     uint32_t devId_{0};

@@ -17,6 +17,7 @@
 #ifndef HYBRIS_COMPOSER_VDI_IMPL_H
 #define HYBRIS_COMPOSER_VDI_IMPL_H
 
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <memory>
@@ -139,6 +140,10 @@ private:
     HWC2EventListener eventListener_{};
     int composerSeq_{0};
     bool hwc2CallbackRegistered_{false};
+    /* True while hwc2_compat_device_register_callback runs: hotplugs
+     * delivered from inside it must not call back into the composer. */
+    std::atomic<bool> inRegisterCallback_{false};
+    void ActivatePendingDisplays();
 
     std::mutex mutex_;
     std::unordered_map<uint32_t, std::unique_ptr<HybrisDisplay>> displays_;

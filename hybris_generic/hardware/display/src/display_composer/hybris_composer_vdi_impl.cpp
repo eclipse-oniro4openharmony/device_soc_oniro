@@ -376,6 +376,12 @@ void HybrisComposerVdiImpl::HandleHotplug(hwc2_display_t hwc2Id, bool connected)
 
             devId = nextDevId_++;
             displays_[devId] = std::make_unique<HybrisDisplay>(devId, hwc2Disp, hwc2Id);
+            /* Outside registerCallback the hotplug arrives on an HWC binder
+             * thread and the composer can take calls; inside it,
+             * RegHotPlugCallback activates the display once it returns. */
+            if (!inRegisterCallback_) {
+                displays_[devId]->Activate();
+            }
 
             DISPLAY_LOGI("Display %u connected (hwc2 id=%llu)", devId,
                 (unsigned long long)hwc2Id);
@@ -401,6 +407,17 @@ void HybrisComposerVdiImpl::HandleHotplug(hwc2_display_t hwc2Id, bool connected)
 
     if (fire) {
         cb(devId, connected, cbData);
+    }
+}
+
+void HybrisComposerVdiImpl::ActivatePendingDisplays()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& kv : displays_) {
+        if (!kv.second->IsActive()) {
+            DISPLAY_LOGI("Display %u: enabling vsync and power after registerCallback", kv.first);
+            kv.second->Activate();
+        }
     }
 }
 
@@ -456,7 +473,10 @@ int32_t HybrisComposerVdiImpl::RegHotPlugCallback(HotPlugCallback cb, void* data
          * calls hwc2_compat_device_on_hotplug with the actual display ID
          * before calling HandleHotplug.
          */
+        inRegisterCallback_ = true;
         hwc2_compat_device_register_callback(device_, &eventListener_, composerSeq_++);
+        inRegisterCallback_ = false;
+        ActivatePendingDisplays();
     }
 
     /*

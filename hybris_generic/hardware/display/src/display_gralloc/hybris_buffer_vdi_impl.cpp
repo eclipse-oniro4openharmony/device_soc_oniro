@@ -408,6 +408,9 @@ static bool PreloadGrallocMapper()
     static const char* kMapperPaths[] = {
         "/android/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so",
         "/android/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl.so",
+        /* Pixel 6a (Android 17 vendor): AIDL allocator + the stable-C mapper
+         * libui's Gralloc5 path loads as mapper.<suffix>.so. */
+        "/android/vendor/lib64/hw/mapper.pixel.so",
         nullptr,
     };
 
