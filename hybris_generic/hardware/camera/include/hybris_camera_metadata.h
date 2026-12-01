@@ -101,6 +101,9 @@ bool BuildCameraAbility(const NdkApi *ndk, const ACameraMetadata *chars, CameraI
 void ApplySettingsToRequest(const NdkApi *ndk, const std::vector<uint8_t> &ohosSettings,
                             const CameraInfo &info, const LensInfo &lens, ACaptureRequest *request);
 
+// OHOS_JPEG_ORIENTATION (clockwise degrees) carried by the settings, if any.
+bool FindJpegOrientation(const std::vector<uint8_t> &ohosSettings, int32_t &degrees);
+
 // What the settings ask of the lens choice: the logical zoom ratio (1 when
 // unset) and whether macro is enabled.  Only tags present are written.
 void ReadLensControls(const std::vector<uint8_t> &ohosSettings, float &zoom, bool &macro);

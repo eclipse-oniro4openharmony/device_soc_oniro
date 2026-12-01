@@ -62,6 +62,65 @@ int32_t JpegLength(const uint8_t *data, int32_t len)
     return len;
 }
 
+/* True when the JPEG has an APP1 "Exif" segment before its first scan. */
+bool HasExif(const uint8_t *data, int32_t len)
+{
+    if (data == nullptr || len < 4 || data[0] != 0xff || data[1] != 0xd8) {
+        return false;
+    }
+    int32_t pos = 2;
+    while (pos + 4 <= len && data[pos] == 0xff) {
+        uint8_t marker = data[pos + 1];
+        int32_t segLen = (data[pos + 2] << 8) | data[pos + 3];
+        if (marker == 0xda || segLen < 2) {
+            return false;
+        }
+        if (marker == 0xe1 && segLen >= 8 && pos + 10 <= len && memcmp(&data[pos + 4], "Exif\0\0", 6) == 0) {
+            return true;
+        }
+        pos += 2 + segLen;
+    }
+    return false;
+}
+
+/*
+ * Copies a JPEG that has no EXIF into dst with a minimal APP1 segment right
+ * after the SOI, carrying only the Orientation tag for `degrees` (the
+ * clockwise rotation the picture needs to be viewed upright, as asked with
+ * ACAMERA_JPEG_ORIENTATION). The Pixel 6a's HAL neither rotates its stills
+ * nor writes EXIF, so without this every photo shows sideways. Returns the
+ * new length, or -1 if it does not fit.
+ */
+int32_t CopyWithExifOrientation(uint8_t *dst, int32_t cap, const uint8_t *src, int32_t len, int32_t degrees)
+{
+    uint16_t orientation = 1;
+    switch (((degrees % 360) + 360) % 360) {
+        case 90: orientation = 6; break;
+        case 180: orientation = 3; break;
+        case 270: orientation = 8; break;
+        default: break;
+    }
+    // FFE1, length 34: "Exif\0\0", big-endian TIFF header, IFD0 with one
+    // entry (0x0112 SHORT x1), no next IFD.
+    const uint8_t app1[] = {
+        0xff, 0xe1, 0x00, 0x22, 'E', 'x', 'i', 'f', 0x00, 0x00,
+        'M', 'M', 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08,
+        0x00, 0x01,
+        0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01,
+        static_cast<uint8_t>(orientation >> 8), static_cast<uint8_t>(orientation & 0xff), 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    };
+    const int32_t total = len + static_cast<int32_t>(sizeof(app1));
+    if (len < 2 || total > cap) {
+        return -1;
+    }
+    dst[0] = 0xff;
+    dst[1] = 0xd8;
+    (void)memcpy(dst + 2, app1, sizeof(app1));
+    (void)memcpy(dst + 2 + sizeof(app1), src + 2, static_cast<size_t>(len - 2));
+    return total;
+}
+
 /*
  * Repairs the EXIF orientation tag of a freshly encoded still.
  *
@@ -627,8 +686,13 @@ int32_t HybrisStreamOperator::SubmitCapture(int32_t captureId, const VdiCaptureI
         return VDI::Camera::V1_0::DEVICE_ERROR;
     }
 
+    int32_t jpegOrientation = 0;
+    if (!FindJpegOrientation(info.captureSetting_, jpegOrientation)) {
+        (void)FindJpegOrientation(device_->LatestSettings(), jpegOrientation);
+    }
     for (int32_t streamId : info.streamIds_) {
         auto it = streams_.find(streamId);
+        it->second->jpegOrientation = jpegOrientation;
         ndk_->ACaptureRequest_addTarget(request, it->second->target);
         it->second->captureId = captureId;
         it->second->streaming = isStreaming;
@@ -1154,9 +1218,16 @@ bool HybrisStreamOperator::DeliverBlob(Stream &stream, AImage *image, int64_t ti
         stream.surface->CancelBuffer(sb);
         return false;
     }
-    int32_t copyLen = std::min<int32_t>(jpegLen, static_cast<int32_t>(sb->GetSize()));
-    (void)memcpy(dst, data, static_cast<size_t>(copyLen));
-    FixupExifOrientation(dst, copyLen);
+    const int32_t cap = static_cast<int32_t>(sb->GetSize());
+    int32_t copyLen = -1;
+    if (!HasExif(data, jpegLen)) {
+        copyLen = CopyWithExifOrientation(dst, cap, data, jpegLen, stream.jpegOrientation);
+    }
+    if (copyLen < 0) {
+        copyLen = std::min<int32_t>(jpegLen, cap);
+        (void)memcpy(dst, data, static_cast<size_t>(copyLen));
+        FixupExifOrientation(dst, copyLen);
+    }
 
     const OHOS::sptr<OHOS::BufferExtraData> &extra = sb->GetExtraData();
     if (extra != nullptr) {

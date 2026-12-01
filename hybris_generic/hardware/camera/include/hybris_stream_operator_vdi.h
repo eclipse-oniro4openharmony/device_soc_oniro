@@ -107,6 +107,7 @@ private:
         bool streaming = false;
         bool shutterCallback = false;
         uint32_t frameCount = 0;
+        int32_t jpegOrientation = 0; // degrees asked of the current still
     };
 
     static void OnImageAvailable(void *context, AImageReader *reader);

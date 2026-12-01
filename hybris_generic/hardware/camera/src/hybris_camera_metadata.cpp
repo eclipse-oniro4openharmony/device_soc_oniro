@@ -453,6 +453,25 @@ void MergeSettings(std::vector<uint8_t> &merged, const std::vector<uint8_t> &upd
     }
 }
 
+bool FindJpegOrientation(const std::vector<uint8_t> &ohosSettings, int32_t &degrees)
+{
+    if (ohosSettings.empty()) {
+        return false;
+    }
+    std::shared_ptr<CameraMetadata> settings;
+    OHOS::Camera::MetadataUtils::ConvertVecToMetadata(ohosSettings, settings);
+    if (settings == nullptr || settings->get() == nullptr) {
+        return false;
+    }
+    camera_metadata_item_t item {};
+    if (OHOS::Camera::FindCameraMetadataItem(settings->get(), OHOS_JPEG_ORIENTATION, &item) != CAM_META_SUCCESS ||
+        item.count == 0) {
+        return false;
+    }
+    degrees = item.data.i32[0];
+    return true;
+}
+
 void ApplySettingsToRequest(const NdkApi *ndk, const std::vector<uint8_t> &ohosSettings,
                             const CameraInfo &info, const LensInfo &lens, ACaptureRequest *request)
 {
@@ -525,7 +544,15 @@ void ApplySettingsToRequest(const NdkApi *ndk, const std::vector<uint8_t> &ohosS
         ndk->ACaptureRequest_setEntry_i32(request, ACAMERA_JPEG_ORIENTATION, 1, &orientation);
     }
     if (OHOS::Camera::FindCameraMetadataItem(header, OHOS_JPEG_QUALITY, &item) == CAM_META_SUCCESS) {
-        uint8_t quality = static_cast<uint8_t>(item.data.u8[0]);
+        // OHOS sends a level (camera_jpeg_quality_t: LOW 0, MIDDLE 1, HIGH 2);
+        // Android wants 1..100. Passed through, the Pixel 6a's HAL encoded at
+        // quality 0-2 (all-255 quantisation tables: posterised ~130 KB
+        // stills); the MediaTek HAL had clamped it. Anything above the enum
+        // is taken as a percentage already.
+        constexpr uint8_t QUALITY_FOR_LEVEL[] = { 70, 85, 95 };
+        uint8_t level = item.data.u8[0];
+        uint8_t quality = level <= OHOS_CAMERA_JPEG_LEVEL_HIGH ? QUALITY_FOR_LEVEL[level]
+                                                                 : std::min<uint8_t>(level, 100);
         ndk->ACaptureRequest_setEntry_u8(request, ACAMERA_JPEG_QUALITY, 1, &quality);
     }
 
