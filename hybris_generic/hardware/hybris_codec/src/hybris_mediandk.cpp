@@ -31,6 +31,7 @@
 #include <mutex>
 
 #include <dlfcn.h>
+#include <unistd.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
@@ -283,9 +284,21 @@ MediaNdk g_ndk;
 bool g_ndkOk = false;
 std::once_flag g_ndkOnce;
 
+/* Present on Halium images whose q linker resolves the NEEDED entries of
+ * /android/system libraries from /android/system first by itself (the Pixel
+ * 6a's). The flat system-first path must not be set there: it would also
+ * give vendor libraries system copies (mapper.pixel.so then gets the system
+ * libdmabufheap and fails to load). */
+constexpr const char *SYSTEM_FIRST_MARKER = "/android/halium-overlay/hybris-system-first-deps";
+/* libui's Gralloc5 path loads the stable-C mapper with
+ * android_load_sphal_library, which does not search our paths ("gralloc-
+ * mapper is missing", abort, as soon as Codec2 allocates a graphic block).
+ * Loaded by full path first, the same library is found by name. */
+constexpr const char *GRALLOC5_MAPPER = "/android/vendor/lib64/hw/mapper.pixel.so";
+
 void LoadOnce()
 {
-    if (getenv(HYBRIS_PATH_ENV) == nullptr) {
+    if (access(SYSTEM_FIRST_MARKER, F_OK) != 0 && getenv(HYBRIS_PATH_ENV) == nullptr) {
         (void)setenv(HYBRIS_PATH_ENV, SEARCH_PATH, 0);
     }
     static const char *candidates[] = {
@@ -313,6 +326,23 @@ void LoadOnce()
     }
     if (!InstallPathHooks(hybris)) {
         return;
+    }
+    if (access(GRALLOC5_MAPPER, F_OK) == 0 && hOpen(GRALLOC5_MAPPER, RTLD_LAZY | RTLD_GLOBAL) == nullptr) {
+        const char *err = hErr != nullptr ? hErr() : nullptr;
+        AE_LOGW("pre-load of %{public}s failed: %{public}s", GRALLOC5_MAPPER, err != nullptr ? err : "?");
+    }
+    /* The Codec2 service calls back into this process (component listener,
+     * buffer pool); start the binder thread pool in case the NDK does not
+     * (Halium 16's camera NDK does not). A second start is a no-op. */
+    void *binder = hOpen("libbinder_ndk.so", RTLD_LAZY);
+    using SetMaxThreadsFn = bool (*)(uint32_t);
+    using StartPoolFn = void (*)();
+    auto setMax = binder ? reinterpret_cast<SetMaxThreadsFn>(hSym(binder, "ABinderProcess_setThreadPoolMaxThreadCount")) : nullptr;
+    auto startPool = binder ? reinterpret_cast<StartPoolFn>(hSym(binder, "ABinderProcess_startThreadPool")) : nullptr;
+    if (setMax != nullptr && startPool != nullptr) {
+        constexpr uint32_t BINDER_THREADS = 4;
+        (void)setMax(BINDER_THREADS);
+        startPool();
     }
     void *lib = hOpen("libmediandk.so", RTLD_NOW);
     if (lib == nullptr) {
