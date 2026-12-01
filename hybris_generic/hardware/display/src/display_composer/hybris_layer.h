@@ -56,6 +56,12 @@ public:
     int32_t SetLayerBlendType(BlendType type);
     int32_t SetLayerColor(const LayerColor& color);
 
+    /* Hands over the last buffer set on the layer (or null), for a caller
+     * that must keep it alive past this layer's destruction; free it with
+     * FreeNativeBuffer. */
+    struct HybrisNativeBuffer* TakeCurrentBuffer();
+    static void FreeNativeBuffer(struct HybrisNativeBuffer* buffer);
+
     CompositionType GetCompositionType() const { return compType_; }
 
 private:

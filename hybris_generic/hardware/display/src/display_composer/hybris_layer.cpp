@@ -68,6 +68,18 @@ struct HybrisNativeBuffer {
     }
 };
 
+void HybrisLayer::FreeNativeBuffer(HybrisNativeBuffer* buffer)
+{
+    delete buffer;
+}
+
+HybrisNativeBuffer* HybrisLayer::TakeCurrentBuffer()
+{
+    HybrisNativeBuffer* nb = currentLayerBuffer_;
+    currentLayerBuffer_ = nullptr;
+    return nb;
+}
+
 HybrisLayer::~HybrisLayer()
 {
     delete currentLayerBuffer_;

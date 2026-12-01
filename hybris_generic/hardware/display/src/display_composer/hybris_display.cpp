@@ -82,7 +82,21 @@ HybrisDisplay::~HybrisDisplay()
         hwc2_compat_out_fences_destroy(pendingFences_);
         pendingFences_ = nullptr;
     }
+    FreeRetired();
     /* Layers are owned by unique_ptr — destroyed automatically */
+}
+
+void HybrisDisplay::FreeRetired()
+{
+    for (native_handle_t* nh : retiredHandles_) {
+        /* The fds belong to the OHOS BufferHandle: delete, never close. */
+        native_handle_delete(nh);
+    }
+    retiredHandles_.clear();
+    for (HybrisNativeBuffer* nb : retiredBuffers_) {
+        HybrisLayer::FreeNativeBuffer(nb);
+    }
+    retiredBuffers_.clear();
 }
 
 /* ── Layer management ─────────────────────────────────────────────────────── */
@@ -143,6 +157,10 @@ int32_t HybrisDisplay::DestroyLayer(uint32_t layerId)
         DISPLAY_LOGE("Layer %u not found on display %u", layerId, devId_));
 
     hwc2_compat_display_destroy_layer(display_, it->second->GetHwc2Layer());
+    /* A setLayerBuffer of this frame may still be queued in the writer. */
+    if (HybrisNativeBuffer* nb = it->second->TakeCurrentBuffer()) {
+        retiredBuffers_.push_back(nb);
+    }
     layers_.erase(it);
     stickyClientLayers_.erase(layerId);
     pendingClientLayers_.erase(layerId);
@@ -748,9 +766,10 @@ int32_t HybrisDisplay::SetDisplayClientBuffer(const BufferHandle& buffer, int32_
     hwc2_error_t err = hwc2_compat_display_set_client_target(display_,
         0, &nb, fence, HAL_DATASPACE_UNKNOWN);
 
-    // DO NOT call native_handle_close(nh). The FDs inside belong to the OHOS
-    // BufferHandle and are still in use.
-    native_handle_delete(nh);
+    // Not freed here: the composer's command writer serialises the handle
+    // only at the next execute() (see retiredHandles_). The FDs inside belong
+    // to the OHOS BufferHandle and are never closed by us.
+    retiredHandles_.push_back(nh);
 
     DISPLAY_CHK_RETURN(err != HWC2_ERROR_NONE, HDF_FAILURE,
         DISPLAY_LOGE("hwc2_compat_display_set_client_target failed: %d", err));
@@ -796,6 +815,8 @@ int32_t HybrisDisplay::Commit(int32_t& fence)
 
     int32_t presentFence = -1;
     err = hwc2_compat_display_present(display_, &presentFence);
+    /* execute() has serialised (or dropped) every queued handle by now. */
+    FreeRetired();
     DISPLAY_LOGD("HybrisDisplay::Commit devId=%{public}u presentFence=%{public}d err=%{public}d", devId_, presentFence, err);
     DISPLAY_CHK_RETURN(err != HWC2_ERROR_NONE, HDF_FAILURE,
         DISPLAY_LOGE("hwc2_compat_display_present failed: %d", err));

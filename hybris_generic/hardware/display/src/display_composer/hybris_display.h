@@ -167,6 +167,20 @@ private:
     /* Out-fences from last present — released after Commit returns */
     hwc2_compat_out_fences_t* pendingFences_{nullptr};
 
+    /*
+     * The HIDL composer's command writer keeps the native_handle_t POINTERS
+     * it is given (setClientTarget, setLayerBuffer) and serialises them only
+     * in execute(), i.e. at the next validate/present. Handles must outlive
+     * that: the client-target handle built per frame and the last buffer of
+     * a layer destroyed mid-frame are kept here and freed right after the
+     * next present. Freeing them earlier crashed composer_host in
+     * Parcel::writeNativeHandleNoDup (Pixel 6a: SIGSEGV or a ubsan overflow
+     * abort on garbage numFds/numInts), which blanks the panel.
+     */
+    std::vector<native_handle_t*> retiredHandles_;
+    std::vector<struct HybrisNativeBuffer*> retiredBuffers_;
+    void FreeRetired();
+
     static int32_t OhosToHwc2PowerMode(DispPowerStatus status);
 };
 
