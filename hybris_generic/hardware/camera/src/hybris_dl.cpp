@@ -21,6 +21,7 @@
 #include <mutex>
 
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include "hybris_camera_common.h"
 
@@ -59,9 +60,18 @@ constexpr const char *CAMERA_SEARCH_PATH =
     "/apex/com.android.vndk.v34/lib64:"
     "/apex/com.android.i18n/lib64";
 
+/* Present on Halium images whose q linker resolves the NEEDED entries of
+ * /android/system libraries from /android/system first by itself (the Pixel
+ * 6a's). There the flat system-first path must not be set: it would also
+ * give vendor libraries system copies (the Gralloc5 mapper.pixel.so then
+ * gets the system libdmabufheap and fails to load). */
+constexpr const char *SYSTEM_FIRST_MARKER = "/android/halium-overlay/hybris-system-first-deps";
+
 void Bind()
 {
-    if (getenv(HYBRIS_PATH_ENV) == nullptr) {
+    if (access(SYSTEM_FIRST_MARKER, F_OK) == 0) {
+        HC_LOGI("linker resolves system dependencies system-first, %{public}s left alone", HYBRIS_PATH_ENV);
+    } else if (getenv(HYBRIS_PATH_ENV) == nullptr) {
         (void)setenv(HYBRIS_PATH_ENV, CAMERA_SEARCH_PATH, 0);
         HC_LOGI("%{public}s set to system-first for the camera client stack", HYBRIS_PATH_ENV);
     }

@@ -21,6 +21,7 @@
 #include <mutex>
 
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include "hybris_dl.h"
 
@@ -79,6 +80,41 @@ const NdkApi *LoadNdkApi()
     if (!ok) {
         HC_LOGE("camera2 NDK table incomplete — bridge unavailable");
         return nullptr;
+    }
+
+    // cameraserver calls back into this process: the capture callbacks, and
+    // every buffer it dequeues from our AImageReaders' queues. Halium 14's
+    // camera NDK started the binder thread pool itself; Halium 16's does not,
+    // and without one the camera HAL never gets an output buffer (Pixel 6a:
+    // "Failed to get stream buffer from SBC manager", no image ever arrives).
+    // A second start is a no-op where the NDK already did it.
+    void *binder = HybrisDlopen("libbinder_ndk.so", RTLD_LAZY);
+    using SetMaxThreadsFn = bool (*)(uint32_t);
+    using StartPoolFn = void (*)();
+    auto setMax = binder ? reinterpret_cast<SetMaxThreadsFn>(
+        HybrisDlsym(binder, "ABinderProcess_setThreadPoolMaxThreadCount")) : nullptr;
+    auto startPool = binder ? reinterpret_cast<StartPoolFn>(
+        HybrisDlsym(binder, "ABinderProcess_startThreadPool")) : nullptr;
+    if (setMax != nullptr && startPool != nullptr) {
+        constexpr uint32_t BINDER_THREADS = 4;
+        (void)setMax(BINDER_THREADS);
+        startPool();
+    } else {
+        HC_LOGW("no libbinder_ndk thread pool entry points: %{public}s", HybrisDlerror());
+    }
+
+    // libui allocates our image readers' buffers. On Gralloc5 vendors (the
+    // Pixel 6a) it loads the stable-C mapper with android_load_sphal_library,
+    // which does not search our paths and fails ("gralloc-mapper is missing",
+    // abort). Loaded here by full path first, the same library is found by
+    // name; the display gralloc VDI does the same. Absent on other vendors.
+    constexpr const char *GRALLOC5_MAPPER = "/android/vendor/lib64/hw/mapper.pixel.so";
+    if (access(GRALLOC5_MAPPER, F_OK) == 0) {
+        if (HybrisDlopen(GRALLOC5_MAPPER, RTLD_LAZY | RTLD_GLOBAL) != nullptr) {
+            HC_LOGI("pre-loaded %{public}s", GRALLOC5_MAPPER);
+        } else {
+            HC_LOGW("pre-load of %{public}s failed: %{public}s", GRALLOC5_MAPPER, HybrisDlerror());
+        }
     }
     g_loaded = true;
     HC_LOGI("camera2 NDK hosted: libcamera2ndk=%{public}p libmediandk=%{public}p", cam, media);
