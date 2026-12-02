@@ -344,6 +344,13 @@ int main(int argc, char **argv)
     sim->getIccCardStatus(serial++);
     /* Radio power is off until someone asks for it — nothing else in this
      * image ever does, which is why registration never starts today. */
+    /* "cycle": radio off, then on again, with the SIM already loaded. */
+    if (argc > 2 && strcmp(argv[2], "cycle") == 0) {
+        Say("\ncycle: radio off\n");
+        modem->setRadioPower(serial++, false, false, false);
+        std::this_thread::sleep_for(5s);
+        Say("cycle: radio on\n");
+    }
     modem->setRadioPower(serial++, true, false, false);
     /* "kick": what Android and oFono send at boot and OHOS does not --
      * automatic network selection and the allowed RATs (RadioAccessFamily:
