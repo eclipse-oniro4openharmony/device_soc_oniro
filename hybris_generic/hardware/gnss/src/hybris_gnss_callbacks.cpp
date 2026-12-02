@@ -326,10 +326,22 @@ public:
             if (agnss == nullptr) {
                 return;
             }
-            ScopedAStatus st = (requestCategory ==
-                static_cast<uint16_t>(AgnssDataConnectionSetUpCategory::ESTABLISH_DATA_CONNECTION))
-                ? agnss->dataConnOpen(0, "", gnss::IAGnss::ApnIpType::IPV4V6)
-                : agnss->dataConnClosed();
+            /* What Android's framework does on a non-cellular network: open
+             * the "data connection" on the default network, with its real
+             * handle and the placeholder APN. With handle 0 and an empty APN
+             * the Pixel 6a's Broadcom daemon never armed its SUPL client. */
+            bool wifi = false;
+            bool haveNetwork = GnssBridge::HaveIpv4Network(wifi);
+            ScopedAStatus st;
+            if (requestCategory != static_cast<uint16_t>(AgnssDataConnectionSetUpCategory::ESTABLISH_DATA_CONNECTION)) {
+                st = agnss->dataConnClosed();
+            } else if (haveNetwork) {
+                st = agnss->dataConnOpen(GnssBridge::NETWORK_HANDLE, "dummy-apn", gnss::IAGnss::ApnIpType::IPV4V6);
+                HG_LOGI("AGNSS data link opened on the default network");
+            } else {
+                st = agnss->dataConnFailed();
+                HG_LOGW("AGNSS data link requested with no network");
+            }
             if (!st.isOk()) {
                 HG_LOGW("AGNSS data link answer: %{public}s", st.getDescription().c_str());
             }
@@ -345,6 +357,15 @@ public:
     ScopedAStatus requestSetIdCb(int32_t setIdFlag) override
     {
         HG_LOGI("AGNSS requests set ID 0x%{public}x", setIdFlag);
+        /* Without a SIM nothing answers, and the HAL's SUPL session waits for
+         * a set ID; Android answers NONE then. OHOS's answer, when it has an
+         * IMSI, comes later and replaces this one. */
+        GnssBridge::Get().Post([]() {
+            auto ril = GnssBridge::Get().AGnssRil();
+            if (ril != nullptr) {
+                (void)ril->setSetId(gnss::IAGnssRil::SetIdType::NONE, "");
+            }
+        });
         uint16_t category = (setIdFlag & static_cast<int32_t>(AgnssSetidCategory::AGNSS_SETID_CATEGORY_IMSI))
             ? static_cast<uint16_t>(AgnssSetidCategory::AGNSS_SETID_CATEGORY_IMSI)
             : static_cast<uint16_t>(AgnssSetidCategory::AGNSS_SETID_CATEGORY_MSISDN);

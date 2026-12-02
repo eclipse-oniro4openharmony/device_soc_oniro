@@ -23,7 +23,11 @@
 #include <cstring>
 #include <string>
 
+#include <arpa/inet.h>
 #include <dirent.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <unistd.h>
 
 #include <android/binder_manager.h>
@@ -44,6 +48,9 @@ using ::OHOS::HybrisRil::BinderNdkStartThreadPool;
 /* Set by androidd once the container serves binder — the gate the camera,
  * audio and RIL bridges use too. */
 constexpr const char *CONTAINER_READY_PARAM = "android.composer.ready";
+
+/* MediaTek's GNSS daemon, as the OHOS namespace sees the Halium vendor. */
+constexpr const char *MNLD_BINARY = "/android/vendor/bin/mnld";
 
 const std::string GNSS_INSTANCE = std::string(gnss::IGnss::descriptor) + "/default";
 
@@ -272,8 +279,10 @@ void GnssBridge::ConnectLoop()
      * moment after exec).  mnld is MTK's GNSS daemon, started by the same
      * vendor init stage as the HAL, so by then servicemanager has been
      * answering for a while.  Best-effort; the probe is the backstop. */
+    /* Only where the vendor has mnld: on others (the Pixel 6a's Broadcom
+     * gpsd) the wait just added 30 s to every first fix. */
     constexpr int32_t MNLD_TIMEOUT_MS = 30000;
-    if (!WaitForContainerProcess("mnld", MNLD_TIMEOUT_MS)) {
+    if (access(MNLD_BINARY, F_OK) == 0 && !WaitForContainerProcess("mnld", MNLD_TIMEOUT_MS)) {
         HG_LOGW("no mnld after %{public}d ms — probing anyway", MNLD_TIMEOUT_MS);
     }
 
@@ -350,7 +359,7 @@ void GnssBridge::ConnectLegacy()
     /* The module's init() opens its sockets to mnld; give the daemon a head
      * start rather than have the HAL's first requests go nowhere. */
     constexpr int32_t MNLD_TIMEOUT_MS = 30000;
-    if (!WaitForContainerProcess("mnld", MNLD_TIMEOUT_MS)) {
+    if (access(MNLD_BINARY, F_OK) == 0 && !WaitForContainerProcess("mnld", MNLD_TIMEOUT_MS)) {
         HG_LOGW("no mnld after %{public}d ms — opening the legacy HAL anyway", MNLD_TIMEOUT_MS);
     }
     auto hal = OpenLegacyGnss();
@@ -492,6 +501,68 @@ void GnssBridge::SetPositionConfig(int32_t ohosMode, uint32_t minIntervalMs)
  * startNmea are the v2+ opt-ins for those reports; a HAL that predates them
  * just answers UNKNOWN_TRANSACTION, which is harmless.
  */
+/*
+ * Whether any interface is up with a usable IPv4 address (WiFi, mobile
+ * data). OHOS routes per network, so the main table has no default route
+ * to look for.
+ */
+bool GnssBridge::HaveIpv4Network(bool &wifi)
+{
+    struct ifaddrs *list = nullptr;
+    wifi = false;
+    if (getifaddrs(&list) != 0) {
+        return false;
+    }
+    bool found = false;
+    for (struct ifaddrs *ifa = list; ifa != nullptr; ifa = ifa->ifa_next) {
+        if (ifa->ifa_addr == nullptr || ifa->ifa_addr->sa_family != AF_INET ||
+            (ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0) {
+            continue;
+        }
+        uint32_t addr = ntohl(reinterpret_cast<struct sockaddr_in *>(ifa->ifa_addr)->sin_addr.s_addr);
+        constexpr uint32_t LINK_LOCAL_NET = 0xA9FE0000; /* 169.254/16 */
+        constexpr uint32_t LINK_LOCAL_MASK = 0xFFFF0000;
+        if ((addr & LINK_LOCAL_MASK) == LINK_LOCAL_NET) {
+            continue;
+        }
+        found = true;
+        wifi = wifi || strncmp(ifa->ifa_name, "wlan", strlen("wlan")) == 0;
+    }
+    freeifaddrs(list);
+    return found;
+}
+
+/*
+ * The Android GNSS HAL's assistance (SUPL to its configured server, the
+ * predicted-orbit download) only runs once the framework has reported a
+ * connected network through IAGnssRil.updateNetworkState: the Pixel 6a's
+ * Broadcom daemon logged "RequestConnection(supl.google.com:7275 ...
+ * IsArmed():0" and never connected. OHOS reports network state to the
+ * AGNSS HDI only with a SIM-driven AGNSS session, so the bridge reports it
+ * itself before each session.
+ */
+void GnssBridge::ReportNetworkState()
+{
+    auto ril = AGnssRil();
+    if (ril == nullptr) {
+        return;
+    }
+    bool wifi = false;
+    gnss::IAGnssRil::NetworkAttributes attrs;
+    attrs.isConnected = HaveIpv4Network(wifi);
+    attrs.networkHandle = NETWORK_HANDLE;
+    attrs.capabilities = wifi ? (gnss::IAGnssRil::NETWORK_CAPABILITY_NOT_METERED |
+                                 gnss::IAGnssRil::NETWORK_CAPABILITY_NOT_ROAMING)
+                              : gnss::IAGnssRil::NETWORK_CAPABILITY_NOT_ROAMING;
+    auto st = ril->updateNetworkState(attrs);
+    if (!st.isOk()) {
+        HG_LOGW("IAGnssRil.updateNetworkState: %{public}s", st.getDescription().c_str());
+        return;
+    }
+    HG_LOGI("network state reported: %{public}s%{public}s", attrs.isConnected ? "connected" : "disconnected",
+            attrs.isConnected && wifi ? " (WiFi)" : "");
+}
+
 void GnssBridge::ApplySession()
 {
     std::lock_guard<std::mutex> session(sessionLock_);
@@ -527,6 +598,7 @@ void GnssBridge::ApplySession()
     if (!st.isOk()) {
         HG_LOGW("IGnss.setCallback: %{public}s", st.getDescription().c_str());
     }
+    ReportNetworkState();
 
     options.recurrence = gnss::IGnss::GnssPositionRecurrence::RECURRENCE_PERIODIC;
     options.preferredAccuracyMeters = 0;

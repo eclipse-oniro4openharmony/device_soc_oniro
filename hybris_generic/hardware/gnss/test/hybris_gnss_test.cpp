@@ -171,6 +171,13 @@ int main(int argc, char **argv)
     printf("[%7.1f] inject time -> %d\n", Now() - g_t0,
            gnss->injectsGnssReferenceInfo(ref.category, &ref));
 
+    /* argv[4] == "cold": delete all aiding data first, for a cold-start
+     * time-to-first-fix measurement (assistance has to come from SUPL). */
+    if (argc > 4 && strcmp(argv[4], "cold") == 0 && gnss->removeAuxiliaryData != nullptr) {
+        gnss->removeAuxiliaryData(0xFFFF);
+        printf("[%7.1f] aiding data deleted (cold start)\n", Now() - g_t0);
+    }
+
     ret = gnss->startGnss(static_cast<uint32_t>(GnssStartCategory::GNSS_START_CATEGORY_NORMAL));
     printf("[%7.1f] startGnss -> %d; listening %d s\n", Now() - g_t0, ret, seconds);
 

@@ -105,6 +105,16 @@ private:
     void ConnectLegacy();
     bool Bind(const std::shared_ptr<gnss::IGnss> &hal);
     void ApplySession();
+    void ReportNetworkState();
+
+public:
+    /* Whether an interface is up with a usable IPv4 address; wifi tells
+     * whether one of them is WLAN. */
+    static bool HaveIpv4Network(bool &wifi);
+    /* The handle reported for that network (any stable non-zero id). */
+    static constexpr int64_t NETWORK_HANDLE = 100;
+
+private:
     void DispatchLoop();
 
     mutable std::mutex lock_;
