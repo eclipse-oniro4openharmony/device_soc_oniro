@@ -88,7 +88,9 @@ bool RegisterStub(int32_t slotId, const char *what,
 
     auto service = Iface::fromBinder(RilBridge::Get().AwaitService(name));
     if (service == nullptr) {
-        HR_LOGE("no %{public}s — MT SMS will not be delivered", name.c_str());
+        /* MTK's rild then never delivers MT SMS; a rild that does not
+         * gate on it (the Pixel 6a's, behind the compat service) is fine. */
+        HR_LOGW("no %{public}s", name.c_str());
         return false;
     }
 

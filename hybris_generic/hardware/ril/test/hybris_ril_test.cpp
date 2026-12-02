@@ -37,6 +37,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -344,6 +345,16 @@ int main(int argc, char **argv)
     /* Radio power is off until someone asks for it — nothing else in this
      * image ever does, which is why registration never starts today. */
     modem->setRadioPower(serial++, true, false, false);
+    /* "kick": what Android and oFono send at boot and OHOS does not --
+     * automatic network selection and the allowed RATs (RadioAccessFamily:
+     * GPRS EDGE UMTS HSDPA HSUPA HSPA LTE HSPAP GSM TD_SCDMA LTE_CA NR). */
+    if (argc > 2 && strcmp(argv[2], "kick") == 0) {
+        constexpr int32_t RAF_3GPP = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 9) | (1 << 10) |
+            (1 << 11) | (1 << 14) | (1 << 15) | (1 << 16) | (1 << 17) | (1 << 19) | (1 << 20);
+        Say("\nkick: setNetworkSelectionModeAutomatic + setAllowedNetworkTypesBitmap(0x%x)\n", RAF_3GPP);
+        network->setNetworkSelectionModeAutomatic(serial++);
+        network->setAllowedNetworkTypesBitmap(serial++, RAF_3GPP);
+    }
 
     std::this_thread::sleep_for(3s);
     Say("\nafter radio power on ...\n");

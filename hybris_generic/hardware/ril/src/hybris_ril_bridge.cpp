@@ -77,6 +77,14 @@ bool RilBridge::Connected() const
 {
     constexpr int32_t POLL_MS = 1000;
     constexpr int32_t TIMEOUT_MS = 300000;
+    /* A stable-AIDL service can only register if the container's VINTF
+     * manifest declares it, so an undeclared one will never appear: do not
+     * wait five minutes for it.  The Pixel 6a's radio compat service, for
+     * one, publishes no IRadioIms. */
+    if (!AServiceManager_isDeclared(name.c_str())) {
+        HR_LOGI("%{public}s is not declared in the VINTF manifest", name.c_str());
+        return ::ndk::SpAIBinder();
+    }
     for (int32_t waited = 0; waited < TIMEOUT_MS; waited += POLL_MS) {
         ::ndk::SpAIBinder binder(AServiceManager_checkService(name.c_str()));
         if (binder.get() != nullptr) {
@@ -314,9 +322,19 @@ void RilBridge::WaitForServiceManager()
      * go on, and ProbeServiceManager() is the backstop either way.
      */
     constexpr int32_t RILD_TIMEOUT_MS = 60000;
-    if (!WaitForContainerProcess("mtkfusionrild", RILD_TIMEOUT_MS)) {
-        HR_LOGW("no mtkfusionrild after %{public}d ms — probing anyway", RILD_TIMEOUT_MS);
+    constexpr int32_t POLL_MS = 500;
+    /* The vendor's rild: MediaTek (Volla phones), Samsung Exynos (Pixel 6a). */
+    static const char *const RILDS[] = { "mtkfusionrild", "rild_exynos" };
+    for (int32_t waited = 0; waited < RILD_TIMEOUT_MS; waited += POLL_MS) {
+        for (const char *rild : RILDS) {
+            if (ContainerProcessUp(rild)) {
+                HR_LOGI("container %{public}s up after %{public}d ms", rild, waited);
+                return;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(POLL_MS));
     }
+    HR_LOGW("no rild after %{public}d ms — probing anyway", RILD_TIMEOUT_MS);
 }
 
 void RilBridge::ConnectLoop()
