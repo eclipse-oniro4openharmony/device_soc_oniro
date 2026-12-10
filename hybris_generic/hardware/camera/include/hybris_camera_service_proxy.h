@@ -18,6 +18,8 @@
 #ifndef HYBRIS_CAMERA_SERVICE_PROXY_H
 #define HYBRIS_CAMERA_SERVICE_PROXY_H
 
+#include <string>
+
 namespace OHOS {
 namespace HybrisCamera {
 
@@ -37,6 +39,14 @@ using ProxyLogFn = void (*)(const char *msg);
  * already talks to the container's binder.
  */
 bool EnsureCameraServiceProxy();
+
+/*
+ * Turns the torch of Android camera `cameraId` ("0") on or off through the
+ * camera provider HAL (ICameraDevice.setTorchMode).  For devices whose flash
+ * LED has no kernel interface of its own (Pixel 6a: LWIS lm3644, driven only
+ * by the Google camera HAL).  Returns false if the HAL refused or is absent.
+ */
+bool HalSetTorchMode(const std::string &cameraId, bool on);
 
 /* Route this module's diagnostics somewhere useful (HDF_LOG in the VDI,
  * printf in the C0 harness).  Optional; defaults to stdout. */

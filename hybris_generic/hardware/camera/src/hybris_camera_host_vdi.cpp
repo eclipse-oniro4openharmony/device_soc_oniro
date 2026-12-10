@@ -76,9 +76,10 @@ private:
     bool Enumerate();
     CameraInfo *FindCamera(const std::string &cameraId);
     void AttachAuxLenses(CameraInfo &back, const std::map<std::string, std::shared_ptr<CameraInfo>> &aux);
-    // The torch: MediaTek's flashlight core, the LEDs the camera HAL fires as
-    // flash.  Both colour-temperature channels of the back flash are driven.
-    bool WriteTorch(bool on);
+    // The torch.  MediaTek: the flashlight core, the LEDs the camera HAL fires
+    // as flash (both colour-temperature channels of the back flash).  Without
+    // that node (Pixel 6a): ICameraDevice.setTorchMode in the provider HAL.
+    bool WriteTorch(const CameraInfo &info, bool on);
     void ReportTorch(const std::string &cameraId, VdiFlashlightStatus status);
 
     std::mutex lock_;
@@ -388,7 +389,7 @@ int32_t HybrisCameraHost::OpenCamera(const std::string &cameraId,
         if (info->flashAvailable && torchOn_) {
             // The HAL drives the same LEDs as flash; like Android, opening
             // the camera turns the torch off.
-            torchOn_ = !WriteTorch(false);
+            torchOn_ = !WriteTorch(*info, false);
             if (!torchOn_) {
                 torchOffForOpen = info->vdiId;
             }
@@ -415,8 +416,11 @@ int32_t HybrisCameraHost::OpenCamera(const std::string &cameraId,
     return VDI::Camera::V1_0::NO_ERROR;
 }
 
-bool HybrisCameraHost::WriteTorch(bool on)
+bool HybrisCameraHost::WriteTorch(const CameraInfo &info, bool on)
 {
+    if (access(TORCH_NODE, W_OK) != 0) {
+        return HalSetTorchMode(info.androidId, on);
+    }
     bool ok = true;
     for (const char *channel : TORCH_CHANNELS) {
         // The node parses one "<type> <ct> <part> <on>" line per write.
@@ -460,10 +464,7 @@ int32_t HybrisCameraHost::SetFlashlight(const std::string &cameraId, bool isEnab
                 return VDI::Camera::V1_0::CAMERA_BUSY; // the camera owns the LEDs now
             }
         }
-        if (access(TORCH_NODE, W_OK) != 0) {
-            return VDI::Camera::V1_0::METHOD_NOT_SUPPORTED;
-        }
-        if (!WriteTorch(isEnable)) {
+        if (!WriteTorch(*info, isEnable)) {
             return VDI::Camera::V1_0::DEVICE_ERROR;
         }
         torchOn_ = isEnable;
