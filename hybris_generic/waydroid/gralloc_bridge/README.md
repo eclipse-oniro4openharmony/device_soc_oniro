@@ -3,7 +3,8 @@
 The Waydroid container has to allocate real GPU buffers, because
 `waydroid_compositor` forwards those same buffers to OHOS RenderService
 without copying them. The only Mali gralloc on the device belongs to the
-host (Halium 14, MediaTek mt6878), so the container has to reach it.
+host (the Halium vendor: MediaTek mt6878 on the Plinius, Google gs101 on
+the Pixel 6a), so the container has to reach it.
 
 With the lineage-23 / Android 16 image that takes **one** thing, which is
 what is left in this directory: the container's own VINTF declares no AIDL
@@ -67,6 +68,12 @@ graft survives from one start to the next.
 
 ## Known follow-ups
 
-* The allocator binary path (`mt6878`) is globbed but SoC-specific.
+* `start-allocator.sh` knows two allocators: MediaTek's
+  (`bin/hw/<soc>/...allocator-V2-service-mediatek.*`, Mali deps from
+  `lib64/hw/<soc>`) and the plain `allocator-V2-service` that the Pixel's
+  gs101 vendor ships. The Pixel's `mapper.pixel.so` needs no symlink: the
+  container's sphal search path already ends with `/vendor_extra/${LIB}/hw`.
+  The Pixel vendor has no `etc/gralloc/gpu.xml`, and its allocator does not
+  need one. A new SoC needs its allocator added there.
 * Frame pacing: `wl_surface.frame` should follow RS flush-complete (W2
   caveat).

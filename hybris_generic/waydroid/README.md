@@ -8,8 +8,8 @@ copy, to the OHOS window that the **Waydroid** front-end app opened for it. The
 OHOS status bar, gesture navigation, animations and recents stay in charge;
 Android draws no bars of its own.
 
-Verified on the Plinius only. The X23 builds the same image, but the stack has
-not been brought up there.
+Verified on the Plinius and on the Pixel 6a (`bluejay`). The X23 builds the
+same image, but the stack has not been brought up there.
 
 ```
  OHOS app "Waydroid"  ──SHOW heartbeat──►  samgr starts the supervisor on demand
@@ -218,6 +218,10 @@ For Android-side debugging, `utils/host/waydroid-adb.sh` (board repo) gives you
   hangs).
 * **Any app can *start* the stack** (samgr's on-demand start can't filter
   publishers). Only the front-end can *show* it or send it input.
+* **Android's shared memory is memfd, not ashmem** (`sys.use_memfd=true`, set
+  by `provision/waydroid-memfd.rc`). On ashmem the image's WebView
+  CHECK-fails while it launches its renderer, so every app that opens a
+  WebView (the Browser, logins, help pages) crash-loops on start.
 * The images come from `volla.tech/filedump`. If that location goes away, the
   pins in `images.manifest` still identify the exact builds, but a new mirror
   has to be found.

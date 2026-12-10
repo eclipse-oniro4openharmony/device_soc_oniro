@@ -1,0 +1,19 @@
+# Copyright (c) 2026 Eclipse Oniro for OpenHarmony contributors.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Back Android's shared memory with memfd, not /dev/ashmem.
+#
+# init.rc sets sys.use_memfd=false at post-fs-data when nothing else has set
+# it, which keeps libcutils (ASharedMemory, ashmem_create_region) on
+# /dev/ashmem.  With that, the image's WebView (Chromium 152) cannot read the
+# protection of its own regions ("SharedMemoryRegionGetProtectionFlags
+# failed: Invalid argument") and CHECK-fails in the browser process while it
+# launches the renderer: every app that creates a WebView dies in
+# WebView.<init> with SIGTRAP, in a loop.  With memfd the same apps load
+# pages.  Seen on the Pixel 6a (GKI 6.1.145, whose ashmem itself passes a
+# create/size/mmap/get-set-prot probe from inside the container).
+#
+# Set at init, before the post-fs-data default and before zygote, so every
+# process of the container sees the same backing.
+on init
+    setprop sys.use_memfd true

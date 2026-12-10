@@ -272,6 +272,13 @@ waydroid_graft_files = [
     "/etc/init",
   ],
 
+  # Shared memory on memfd: the image's WebView crashes on ashmem (provision/).
+  [
+    "provision/waydroid-memfd.rc",
+    "waydroid-memfd.rc",
+    "/etc/init",
+  ],
+
   # Static resource overlay: Android draws no status bar and no navigation
   # bar of its own — the OHOS ones stay.  Android scans /odm/overlay at boot.
   # Prebuilt, 3.6 KB, no code; sources and recipe in data/overlay/.
