@@ -63,6 +63,7 @@ struct CameraInfo {
     std::vector<StreamSize> yuvSizes;     // preview + video (NV21)
     std::vector<StreamSize> jpegSizes;    // still capture
     float zoomMax = 1.0f;
+    std::vector<int32_t> fpsRanges;       // AE target fps ranges, [lo,hi] pairs
     std::shared_ptr<OHOS::Camera::CameraMetadata> ability;
     // lenses[0] is this camera's own sensor; the rest are auxiliary lenses
     // attached with AttachLens.  ultraWide / macro index into it (-1: none).

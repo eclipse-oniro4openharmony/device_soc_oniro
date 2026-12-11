@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <set>
 
 #include "camera_device_ability_items.h"
@@ -26,6 +27,7 @@
 #include "metadata_utils.h"
 
 #include "hybris_camera_common.h"
+#include "parameter.h"
 
 namespace OHOS {
 namespace HybrisCamera {
@@ -258,6 +260,7 @@ bool BuildCameraAbility(const NdkApi *ndk, const ACameraMetadata *chars, CameraI
     if (fpsRanges.empty()) {
         fpsRanges = { 15, 30 };
     }
+    info.fpsRanges = fpsRanges;
     AddI32Vec(ability, OHOS_ABILITY_FPS_RANGES, fpsRanges);
 
     AddStreamConfigurations(ability, info);
@@ -472,6 +475,18 @@ bool FindJpegOrientation(const std::vector<uint8_t> &ohosSettings, int32_t &degr
     return true;
 }
 
+namespace {
+bool ParamIsRelax()
+{
+    static const bool relax = [] {
+        char value[16] = { 0 };
+        return GetParameter("ohos.hybris.cam_fixed_fps", "", value, sizeof(value)) > 0 &&
+               strcmp(value, "relax") == 0;
+    }();
+    return relax;
+}
+} // namespace
+
 void ApplySettingsToRequest(const NdkApi *ndk, const std::vector<uint8_t> &ohosSettings,
                             const CameraInfo &info, const LensInfo &lens, ACaptureRequest *request)
 {
@@ -535,6 +550,18 @@ void ApplySettingsToRequest(const NdkApi *ndk, const std::vector<uint8_t> &ohosS
     if (OHOS::Camera::FindCameraMetadataItem(header, OHOS_CONTROL_FPS_RANGES, &item) == CAM_META_SUCCESS &&
         item.count >= 2) {
         int32_t fps[2] = { item.data.i32[0], item.data.i32[1] };
+        // The camera app asks for a fixed [30,30] in video mode. On the
+        // Volla Tablet's MediaTek HAL that caps the exposure at 33 ms without
+        // raising the gain: the video preview and the recording come out
+        // nearly black indoors.  With ohos.hybris.cam_fixed_fps=relax a fixed
+        // [n,n] becomes the widest advertised [lo,n] range instead.
+        if (fps[0] == fps[1] && ParamIsRelax()) {
+            for (size_t i = 0; i + 1 < info.fpsRanges.size(); i += 2) {
+                if (info.fpsRanges[i + 1] == fps[1] && info.fpsRanges[i] < fps[0]) {
+                    fps[0] = info.fpsRanges[i];
+                }
+            }
+        }
         ndk->ACaptureRequest_setEntry_i32(request, ACAMERA_CONTROL_AE_TARGET_FPS_RANGE, 2, fps);
     }
 

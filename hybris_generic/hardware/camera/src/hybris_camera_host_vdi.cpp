@@ -422,6 +422,20 @@ bool HybrisCameraHost::WriteTorch(const CameraInfo &info, bool on)
         return HalSetTorchMode(info.androidId, on);
     }
     bool ok = true;
+    if (ParamEquals("ohos.hybris.torch_format", "single")) {
+        // Volla Tablet (mimir): this kernel's node takes one value, "1" or
+        // "0", and drives the back LED(s) itself; "<type> <ct> <part> <on>"
+        // parses as off.
+        FILE *fp = fopen(TORCH_NODE, "w");
+        if (fp == nullptr) {
+            HC_LOGE("torch: cannot open %{public}s: %{public}s", TORCH_NODE, strerror(errno));
+            return false;
+        }
+        ok = fprintf(fp, "%d", on ? 1 : 0) > 0;
+        ok = fclose(fp) == 0 && ok;
+        HC_LOGI("torch %{public}s%{public}s", on ? "on" : "off", ok ? "" : " (write failed)");
+        return ok;
+    }
     for (const char *channel : TORCH_CHANNELS) {
         // The node parses one "<type> <ct> <part> <on>" line per write.
         FILE *fp = fopen(TORCH_NODE, "w");
