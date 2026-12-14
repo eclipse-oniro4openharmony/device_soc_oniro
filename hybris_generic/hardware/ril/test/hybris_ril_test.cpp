@@ -317,6 +317,20 @@ int main(int argc, char **argv)
     /* Callbacks arrive on binder threads; two is plenty for a probe. */
     OHOS::HybrisRil::BinderNdkStartThreadPool(2);
 
+    /* "power on|off": IRadioModem::setRadioPower only, callbacks untouched. */
+    if (argc > 3 && strcmp(argv[2], "power") == 0) {
+        auto modem = GetService<radio::modem::IRadioModem>(
+            std::string(radio::modem::IRadioModem::descriptor) + "/" + slot);
+        if (modem == nullptr) {
+            return 1;
+        }
+        bool on = strcmp(argv[3], "on") == 0;
+        auto st = modem->setRadioPower(9001, on, false, false);
+        Say("setRadioPower(%s): %s\n", on ? "on" : "off", st.isOk() ? "sent" : st.getDescription().c_str());
+        std::this_thread::sleep_for(1s);
+        return st.isOk() ? 0 : 1;
+    }
+
     /* "data-allowed on|off": send IRadioData::setDataAllowed and nothing
      * else.  No setResponseFunctions, so OHOS telephony keeps its callbacks
      * (the reply goes to its data response object as an unknown serial). */
