@@ -50,6 +50,8 @@
 #include <aidl/android/hardware/radio/config/BnRadioConfigIndication.h>
 #include <aidl/android/hardware/radio/config/BnRadioConfigResponse.h>
 #include <aidl/android/hardware/radio/config/IRadioConfig.h>
+#include <aidl/android/hardware/radio/data/ApnTypes.h>
+#include <aidl/android/hardware/radio/data/DataProfileInfo.h>
 #include <aidl/android/hardware/radio/data/IRadioData.h>
 #include <aidl/android/hardware/radio/modem/BnRadioModemIndication.h>
 #include <aidl/android/hardware/radio/modem/BnRadioModemResponse.h>
@@ -344,6 +346,37 @@ int main(int argc, char **argv)
         auto st = data->setDataAllowed(9000, allow);
         Say("setDataAllowed(%s): %s\n", allow ? "true" : "false",
             st.isOk() ? "sent" : st.getDescription().c_str());
+        std::this_thread::sleep_for(1s);
+        return st.isOk() ? 0 : 1;
+    }
+
+    /* "attach-apn <apn>": re-send the attach APN the way SetInitApnInfo does
+     * (setDataProfile, then setInitialAttachApn; types IA|DEFAULT, IPv4v6),
+     * callbacks untouched.  After an EMM reset the modem's PDN manager waits
+     * for it (PDNMGR_RESET_STATE_RX_LTE_ATTACH_APN, "Can't Start LTE ATTACH"). */
+    if (argc > 3 && strcmp(argv[2], "attach-apn") == 0) {
+        auto data = GetService<radio::data::IRadioData>(
+            std::string(radio::data::IRadioData::descriptor) + "/" + slot);
+        if (data == nullptr) {
+            return 1;
+        }
+        namespace rdata = radio::data;
+        rdata::DataProfileInfo p;
+        p.profileId = rdata::DataProfileInfo::ID_DEFAULT;
+        p.apn = argv[3];
+        p.protocol = rdata::PdpProtocolType::IPV4V6;
+        p.roamingProtocol = rdata::PdpProtocolType::IPV4V6;
+        p.authType = rdata::ApnAuthType::NO_PAP_NO_CHAP;
+        p.type = rdata::DataProfileInfo::TYPE_3GPP;
+        p.supportedApnTypesBitmap = static_cast<int32_t>(rdata::ApnTypes::IA) |
+                                    static_cast<int32_t>(rdata::ApnTypes::DEFAULT);
+        p.bearerBitmap = 0;
+        p.enabled = true;
+        p.persistent = true;
+        auto st = data->setDataProfile(9002, {p});
+        Say("setDataProfile(%s): %s\n", argv[3], st.isOk() ? "sent" : st.getDescription().c_str());
+        st = data->setInitialAttachApn(9003, p);
+        Say("setInitialAttachApn(%s): %s\n", argv[3], st.isOk() ? "sent" : st.getDescription().c_str());
         std::this_thread::sleep_for(1s);
         return st.isOk() ? 0 : 1;
     }
