@@ -88,6 +88,9 @@
 #define IMAGE_ETC      "/system/etc/waydroid"
 #define PROP_OVERRIDE      WAYDROID_DIR "/waydroid.prop"
 #define PROP_DEFAULT       IMAGE_ETC "/waydroid.prop"
+/* Per-device keys (identity, density) over the default, by ohos.boot.hardware. */
+#define PROP_DEVICE_DIR    IMAGE_ETC "/devices"
+#define PROP_GENERATED     WAYDROID_DIR "/run/waydroid.prop"
 #define HOSTHALS_OVERRIDE  WAYDROID_DIR "/hosthals.xml"
 #define HOSTHALS_DEFAULT   IMAGE_ETC "/hosthals.xml"
 #define MANIFEST_FILE  IMAGE_ETC "/images.manifest"
@@ -277,6 +280,97 @@ static const char *pick_file(const char *override, const char *dflt)
 {
     struct stat st;
     return stat(override, &st) == 0 ? override : dflt;
+}
+
+/* ohos.boot.hardware from the kernel command line ("" if absent). */
+static void boot_hardware(char *out, size_t n)
+{
+    char buf[4096];
+    out[0] = '\0';
+    FILE *f = fopen("/proc/cmdline", "re");
+    if (!f) return;
+    size_t len = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[len] = '\0';
+    const char *key = "ohos.boot.hardware=";
+    for (char *p = buf; (p = strstr(p, key)) != NULL; p++) {
+        if (p != buf && p[-1] != ' ') continue;
+        p += strlen(key);
+        size_t i = 0;
+        while (p[i] && p[i] != ' ' && p[i] != '\n' && i + 1 < n) {
+            out[i] = (p[i] == '/' || p[i] == '.') ? '_' : p[i];
+            i++;
+        }
+        out[i] = '\0';
+        return;
+    }
+}
+
+/* Length of the key of a "key=value" line, 0 for comments and blanks. */
+static size_t prop_key_len(const char *line)
+{
+    if (line[0] == '#' || line[0] == '\n' || line[0] == '\0') return 0;
+    const char *eq = strchr(line, '=');
+    return eq ? (size_t)(eq - line) : 0;
+}
+
+static int prop_has_key(FILE *f, const char *line, size_t klen)
+{
+    char l[1024];
+    rewind(f);
+    while (fgets(l, sizeof(l), f))
+        if (prop_key_len(l) == klen && strncmp(l, line, klen) == 0) return 1;
+    return 0;
+}
+
+/* The prop file for the container: the /data override as is, else the image
+ * default with the keys of devices/<ohos.boot.hardware>.prop replaced (keys
+ * the default lacks are appended).  Falls back to the default on any error. */
+static const char *prop_file(void)
+{
+    static char path[PATH_MAX];
+    struct stat st;
+    char hw[64], dev[PATH_MAX], l[1024];
+
+    if (stat(PROP_OVERRIDE, &st) == 0) return PROP_OVERRIDE;
+    if (path[0]) return path;
+    snprintf(path, sizeof(path), "%s", PROP_DEFAULT);
+    boot_hardware(hw, sizeof(hw));
+    if (!hw[0]) return path;
+    snprintf(dev, sizeof(dev), PROP_DEVICE_DIR "/%s.prop", hw);
+    FILE *df = fopen(dev, "re");
+    if (!df) return path;
+    FILE *in = fopen(PROP_DEFAULT, "re");
+    FILE *out = NULL;
+    if (in && mkdir_p(WAYDROID_DIR "/run", 0755) == 0)
+        out = fopen(PROP_GENERATED ".tmp", "we");
+    if (!in || !out) {
+        logmsg("%s: cannot merge (%s), using the default", dev, strerror(errno));
+        goto done;
+    }
+    while (fgets(l, sizeof(l), in)) {
+        size_t k = prop_key_len(l);
+        if (!k || !prop_has_key(df, l, k)) fputs(l, out);
+    }
+    fprintf(out, "# %s\n", dev);
+    rewind(df);
+    while (fgets(l, sizeof(l), df)) {
+        if (!prop_key_len(l)) continue;
+        fputs(l, out);
+        if (!strchr(l, '\n')) fputc('\n', out);
+    }
+    if (fclose(out) == 0 && rename(PROP_GENERATED ".tmp", PROP_GENERATED) == 0) {
+        snprintf(path, sizeof(path), "%s", PROP_GENERATED);
+        logmsg("waydroid.prop: default + %s", dev);
+    } else {
+        logmsg("%s: write failed (%s), using the default", PROP_GENERATED, strerror(errno));
+    }
+    out = NULL;
+done:
+    if (out) fclose(out);
+    if (in) fclose(in);
+    fclose(df);
+    return path;
 }
 
 /* ------------------------------------------------------------------------
@@ -775,7 +869,7 @@ static int child_main(void *arg)
     bind_dir(WAYDROID_DIR "/graft", ROOTFS "/odm");
 
     /* Generated prop file over the shim vendor's placeholder. */
-    if (mount(pick_file(PROP_OVERRIDE, PROP_DEFAULT),
+    if (mount(prop_file(),
               ROOTFS "/vendor/waydroid.prop", NULL, MS_BIND, NULL) < 0)
         logmsg("bind waydroid.prop: %s (container will use image defaults)",
                strerror(errno));
@@ -1857,7 +1951,7 @@ int main(int argc, char **argv)
     char sys_path[PATH_MAX], ven_path[PATH_MAX];
     int sys_fd = verify_image("system.img", sys_path);
     int ven_fd = verify_image("vendor.img", ven_path);
-    if (stat(pick_file(PROP_OVERRIDE, PROP_DEFAULT), &st) < 0)
+    if (stat(prop_file(), &st) < 0)
         die("%s missing", PROP_DEFAULT);
 
     if (data_img_prepare() < 0)

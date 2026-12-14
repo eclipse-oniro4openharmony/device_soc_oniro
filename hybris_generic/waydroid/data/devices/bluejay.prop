@@ -1,0 +1,10 @@
+# Google Pixel 6a: replaces these keys of ../waydroid.prop (waydroidd picks
+# devices/<ohos.boot.hardware>.prop). Halium 16 (BP4A.251205.006) host.
+ro.product.waydroid.brand=google
+ro.product.waydroid.device=bluejay
+ro.product.waydroid.manufacturer=Google
+ro.product.waydroid.model=Pixel 6a
+ro.product.waydroid.name=bluejay
+ro.build.fingerprint=google/bluejay/bluejay:16/BP4A.251205.006/1:user/release-keys
+# The stock density, as in the OHOS display config (2.625).
+ro.sf.lcd_density=420

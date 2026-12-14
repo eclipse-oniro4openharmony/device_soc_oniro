@@ -233,6 +233,19 @@ foreach(f, waydroid_etc_files) {
   waydroid_etc_targets += [ ":$_t" ]
 }
 
+# ── /system/etc/waydroid/devices: per-device keys over waydroid.prop ───────
+foreach(d, [ "bluejay" ]) {
+  _t = "waydroid_etc_device_" + d
+  ohos_prebuilt_etc(_t) {
+    source = "data/devices/$d.prop"
+    output = "$d.prop"
+    relative_install_dir = "waydroid/devices"
+    part_name = "hybris_generic_soc"
+    subsystem_name = "oniro_soc_products"
+  }
+  waydroid_etc_targets += [ ":$_t" ]
+}
+
 # ── /system/etc/waydroid/graft: what becomes the container's /odm ──────────
 # The supervisor copies this tree to /data/waydroid/graft before every
 # generation.  [ source, installed name, directory below waydroid/graft ].
