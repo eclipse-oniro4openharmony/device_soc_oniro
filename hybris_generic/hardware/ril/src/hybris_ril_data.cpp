@@ -290,7 +290,15 @@ rdata::DataProfileInfo BuildProfile(const HRilDataInfo *data, int32_t apnTypesBi
     /* 0 = every bearer; OHOS has no per-profile bearer restriction to map. */
     profile.bearerBitmap = 0;
     profile.enabled = true;
-    profile.persistent = true;
+    /* persistent is what HIDL 1.0 called modemCognitive: "the modem already
+     * holds this profile".  Android takes it from the APN's modem_cognitive
+     * column, false for ordinary carrier APNs.  True makes the Samsung
+     * (Exynos) rild drop setInitialAttachApn ("modem cognitive is true, skip
+     * initial attach"); the Shannon modem's PDN manager then never gets an
+     * LTE attach APN and, after any TAU reject (#40 on every 3G->LTE
+     * reselection without a PDP context), cannot re-attach: the Pixel 6a
+     * sat deregistered on LTE with mobile data refused. */
+    profile.persistent = false;
     profile.preferred = false;
     profile.alwaysOn = false;
     return profile;
