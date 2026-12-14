@@ -372,7 +372,9 @@ int main(int argc, char **argv)
                                     static_cast<int32_t>(rdata::ApnTypes::DEFAULT);
         p.bearerBitmap = 0;
         p.enabled = true;
-        p.persistent = true;
+        /* persistent is HIDL 1.0's modemCognitive: true makes rild skip
+         * SIT_SET_INITIAL_ATTACH_APN.  Pass "persistent" to keep it set. */
+        p.persistent = (argc > 4 && strcmp(argv[4], "persistent") == 0);
         auto st = data->setDataProfile(9002, {p});
         Say("setDataProfile(%s): %s\n", argv[3], st.isOk() ? "sent" : st.getDescription().c_str());
         st = data->setInitialAttachApn(9003, p);
