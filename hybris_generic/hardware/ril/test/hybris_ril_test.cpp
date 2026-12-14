@@ -49,6 +49,7 @@
 #include <aidl/android/hardware/radio/config/BnRadioConfigIndication.h>
 #include <aidl/android/hardware/radio/config/BnRadioConfigResponse.h>
 #include <aidl/android/hardware/radio/config/IRadioConfig.h>
+#include <aidl/android/hardware/radio/data/IRadioData.h>
 #include <aidl/android/hardware/radio/modem/BnRadioModemIndication.h>
 #include <aidl/android/hardware/radio/modem/BnRadioModemResponse.h>
 #include <aidl/android/hardware/radio/modem/IRadioModem.h>
@@ -299,6 +300,23 @@ int main(int argc, char **argv)
 
     /* Callbacks arrive on binder threads; two is plenty for a probe. */
     OHOS::HybrisRil::BinderNdkStartThreadPool(2);
+
+    /* "data-allowed on|off": send IRadioData::setDataAllowed and nothing
+     * else.  No setResponseFunctions, so OHOS telephony keeps its callbacks
+     * (the reply goes to its data response object as an unknown serial). */
+    if (argc > 3 && strcmp(argv[2], "data-allowed") == 0) {
+        auto data = GetService<radio::data::IRadioData>(
+            std::string(radio::data::IRadioData::descriptor) + "/" + slot);
+        if (data == nullptr) {
+            return 1;
+        }
+        bool allow = strcmp(argv[3], "on") == 0;
+        auto st = data->setDataAllowed(9000, allow);
+        Say("setDataAllowed(%s): %s\n", allow ? "true" : "false",
+            st.isOk() ? "sent" : st.getDescription().c_str());
+        std::this_thread::sleep_for(1s);
+        return st.isOk() ? 0 : 1;
+    }
 
     auto config = GetService<radio::config::IRadioConfig>(
         std::string(radio::config::IRadioConfig::descriptor) + "/default");
