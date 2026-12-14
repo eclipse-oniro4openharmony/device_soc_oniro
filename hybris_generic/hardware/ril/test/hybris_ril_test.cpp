@@ -37,6 +37,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -204,6 +205,21 @@ public:
 
 class NetworkResponse : public radio::network::IRadioNetworkResponseDefault {
 public:
+    ::ndk::ScopedAStatus getAllowedNetworkTypesBitmapResponse(
+        const radio::RadioResponseInfo &info, int32_t bitmap) override
+    {
+        Note(info, "getAllowedNetworkTypesBitmapResponse");
+        Say("     allowed RAF bitmap=0x%x\n", bitmap);
+        return ::ndk::ScopedAStatus::ok();
+    }
+
+    ::ndk::ScopedAStatus setAllowedNetworkTypesBitmapResponse(
+        const radio::RadioResponseInfo &info) override
+    {
+        Note(info, "setAllowedNetworkTypesBitmapResponse");
+        return ::ndk::ScopedAStatus::ok();
+    }
+
     ::ndk::ScopedAStatus getSignalStrengthResponse(
         const radio::RadioResponseInfo &info,
         const radio::network::SignalStrength &sig) override
@@ -357,6 +373,33 @@ int main(int argc, char **argv)
 
     Say("\nrequests ...\n");
     int serial = 100;
+    network->getAllowedNetworkTypesBitmap(serial++);
+    /* "android-boot": the boot requests Android and oFono send and OHOS does
+     * not: STK running, preferred data modem, data allowed, device state. */
+    if (argc > 2 && strcmp(argv[2], "android-boot") == 0) {
+        Say("\nandroid-boot: reportStkServiceIsRunning, setPreferredDataModem(0), "
+            "setDataAllowed(true), sendDeviceState\n");
+        sim->reportStkServiceIsRunning(serial++);
+        if (config != nullptr) {
+            config->setPreferredDataModem(serial++, 0);
+        }
+        auto data = GetService<radio::data::IRadioData>(
+            std::string(radio::data::IRadioData::descriptor) + "/" + slot);
+        if (data != nullptr) {
+            data->setDataAllowed(serial++, true);
+        }
+        modem->sendDeviceState(serial++, radio::modem::DeviceStateType::POWER_SAVE_MODE, false);
+        modem->sendDeviceState(serial++, radio::modem::DeviceStateType::CHARGING_STATE, true);
+        modem->sendDeviceState(serial++, radio::modem::DeviceStateType::LOW_DATA_EXPECTED, false);
+        network->setNetworkSelectionModeAutomatic(serial++);
+    }
+    /* "types <bitmap>": set the allowed RadioAccessFamily bitmap, read it back. */
+    if (argc > 3 && strcmp(argv[2], "types") == 0) {
+        int32_t raf = static_cast<int32_t>(strtol(argv[3], nullptr, 0));
+        Say("\ntypes: setAllowedNetworkTypesBitmap(0x%x)\n", raf);
+        network->setAllowedNetworkTypesBitmap(serial++, raf);
+        network->getAllowedNetworkTypesBitmap(serial++);
+    }
     modem->getBasebandVersion(serial++);
     modem->getImei(serial++);
     sim->getIccCardStatus(serial++);
