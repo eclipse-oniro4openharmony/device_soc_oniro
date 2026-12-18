@@ -169,6 +169,7 @@ int32_t DrmDisplay::ShowBlackFrame()
             return DISPLAY_FAILURE;
         }
         (void)memset_s(addr, buffer->size, 0, buffer->size);
+        bufferImpl.FlushCache(*buffer);
         bufferImpl.Unmap(*buffer);
         mBlackBuffer = buffer;
         mBlackLayer = CreateHdiLayer(LAYER_TYPE_GRAPHIC);

@@ -14,6 +14,7 @@
  */
 #ifndef DRM_ALLOCATOR_H
 #define DRM_ALLOCATOR_H
+#include <mutex>
 #include <string>
 #include "allocator.h"
 namespace OHOS {
@@ -23,11 +24,23 @@ class DrmAllocator : public Allocator {
 public:
     int32_t Init() override;
     int32_t Allocate(const BufferInfo &bufferInfo, BufferHandle &handle) override;
+    int32_t InvalidateCache(BufferHandle *handle) override;
+    int32_t FlushCache(BufferHandle *handle) override;
     ~DrmAllocator() override;
 private:
+    // With a virgl host (virtio-gpu-gl) a buffer is two copies: the host
+    // texture the GPU uses and the guest pages the CPU maps.
+    bool IsHostTexture(PixelFormat format) const;
+    int32_t AllocateHostTexture(const BufferInfo &bufferInfo, BufferHandle &handle);
+    int32_t TransferHostTexture(const BufferHandle &handle, bool toHost);
+    void CloseGemHandle(uint32_t gemHandle);
     static constexpr const char* FILE_PATH = "/dev/dri/card0";
     uint64_t GetPhysicalAddr(int primeFd);
     int32_t drmFd_ = -1;
+    bool hasVirgl_ = false;
+    // Importing a buffer twice on one fd gives the same GEM handle: keep
+    // another thread from closing it during a transfer.
+    std::mutex transferMutex_;
 };
 }
 }
