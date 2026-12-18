@@ -22,10 +22,12 @@ namespace HDI {
 namespace DISPLAY {
 class AllocatorManager {
 public:
+    // Never destroyed: a DisplayBufferVdiImpl can be destroyed during static
+    // destruction, after a static instance would be, and calls DeInit().
     static AllocatorManager& GetInstance()
     {
-        static AllocatorManager instance;
-        return instance;
+        static AllocatorManager *instance = new AllocatorManager;
+        return *instance;
     }
     int32_t Init();
     int32_t DeInit();
