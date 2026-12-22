@@ -1,0 +1,5 @@
+# Copyright (c) 2026 Eclipse Oniro for OpenHarmony contributors.
+# SPDX-License-Identifier: Apache-2.0
+
+# emulator_touch (uid input) sets the accelerometer when the device window turns.
+emulator.sensor.            = input:input:0775

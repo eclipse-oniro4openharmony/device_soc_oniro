@@ -6,6 +6,7 @@ import("//build/ohos.gni")
 group("sensor_vdi_model") {
   deps = [
     ":emulator_sensor_para",
+    ":emulator_sensor_para_dac",
     ":libhdi_sensor_impl",
   ]
 }
@@ -50,6 +51,14 @@ ohos_shared_library("libhdi_sensor_impl") {
 # Default readings, loaded by init from /vendor/etc/param.
 ohos_prebuilt_etc("emulator_sensor_para") {
   source = "emulator_sensor.para"
+  relative_install_dir = "param"
+  install_images = [ chipset_base_dir ]
+  part_name = "emulator"
+}
+
+# Who may change them besides root.
+ohos_prebuilt_etc("emulator_sensor_para_dac") {
+  source = "emulator_sensor.para.dac"
   relative_install_dir = "param"
   install_images = [ chipset_base_dir ]
   part_name = "emulator"

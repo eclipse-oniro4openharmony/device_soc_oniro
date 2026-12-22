@@ -6,7 +6,10 @@ import("//build/ohos.gni")
 # Clicks in the emulator window act as touches: see emulator_touch.c.
 ohos_executable("emulator_touch") {
   sources = [ "emulator_touch.c" ]
-  external_deps = [ "hilog:libhilog" ]
+  external_deps = [
+    "hilog:libhilog",
+    "init:libbegetutil",
+  ]
   install_enable = true
   install_images = [ chipset_base_dir ]
   part_name = "emulator"
