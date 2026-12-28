@@ -15,7 +15,7 @@ import("//build/ohos.gni")
 
 # Mesa (EGL/GLES on llvmpipe/virgl) built for each emulator architecture; see
 # ../<target_cpu>/PROVENANCE.md for the source and the build recipe.
-assert(target_cpu == "x86_64" || target_cpu == "arm64",
+assert(target_cpu == "x86_64" || target_cpu == "arm64" || target_cpu == "arm",
        "no Mesa prebuilt for target_cpu ${target_cpu}")
 mesa_dir = "../${target_cpu}"
 

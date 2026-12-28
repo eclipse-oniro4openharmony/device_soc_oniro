@@ -9,7 +9,7 @@
 # LLVM statically. The OHOS prebuilt clang ships the LLVM headers but no target
 # libraries, and its llvm-config.h names X86 as the native target, so neither
 # fits an aarch64 Mesa. This script builds upstream LLVM 15.0.7 (the release
-# line of the OHOS clang 15.0.4) for aarch64-linux-ohos with only the AArch64
+# line of the OHOS clang 15.0.4) for aarch64- or arm-linux-ohos with only its own
 # backend, as position-independent static libraries, and installs the headers
 # and libraries into one prefix that arm64/oniro_build_arm64.sh points meson at.
 #
@@ -22,10 +22,11 @@
 # std::__n1, and LLVM must link against the former. A host C++ compiler builds
 # the native tablegen tools.
 #
-# Usage: build_llvm.sh --ohos-root DIR --prefix DIR [--product NAME] [--work DIR] [--jobs N]
+# Usage: build_llvm.sh --ohos-root DIR --prefix DIR [--arch ARCH] [--product NAME] [--work DIR] [--jobs N]
 #   --ohos-root   the OpenHarmony source tree
 #   --product     product whose out/ has the sysroot (default emulator_arm64;
 #                 out/<product>/obj/third_party/musl must exist, i.e. built)
+#   --arch        arm64 (default) or arm (32-bit, armv7-a softfp neon)
 #   --prefix      install prefix (include/, lib/libLLVM*.a)
 #   --work        download + build directory (default: <prefix>.work)
 
@@ -40,11 +41,13 @@ ohos_root=""
 product=emulator_arm64
 prefix=""
 work=""
+arch=arm64
 jobs=$(nproc)
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ohos-root)  ohos_root="$2"; shift 2 ;;
     --product)    product="$2"; shift 2 ;;
+    --arch)       arch="$2"; shift 2 ;;
     --prefix)     prefix="$2"; shift 2 ;;
     --work)       work="$2"; shift 2 ;;
     --jobs)       jobs="$2"; shift 2 ;;
@@ -55,11 +58,21 @@ done
   sed -n '/^# Usage/,/^$/p' "$0" >&2
   exit 2
 }
+case "$arch" in
+  arm64) triple=aarch64; processor=aarch64; backend=AArch64; cpu_flags="" ;;
+  # The tree's 32-bit ABI (build/config/arm.gni).
+  arm)   triple=arm; processor=armv7-a; backend=ARM
+         cpu_flags="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -mthumb" ;;
+  *) echo "unknown arch: $arch" >&2; exit 2 ;;
+esac
 ohos_root=$(cd "$ohos_root" && pwd)
+# LLVM's own triple: armv7 (not arm) makes the ARM JIT target ARMv7.
+llvm_triple=$triple-unknown-linux-ohos
+[[ "$arch" == arm ]] && llvm_triple=armv7-unknown-linux-ohos
 clang_dir="$ohos_root/prebuilts/clang/ohos/linux-x86_64/llvm"
 sysroot="$ohos_root/out/$product/obj/third_party/musl"
-[[ -d "$sysroot/usr/lib/aarch64-linux-ohos" ]] || {
-  echo "no aarch64 sysroot in $sysroot (build the $product product first)" >&2
+[[ -d "$sysroot/usr/lib/$triple-linux-ohos" ]] || {
+  echo "no $arch sysroot in $sysroot (build the $product product first)" >&2
   exit 1
 }
 mkdir -p "$prefix"
@@ -98,27 +111,27 @@ fi
 # then the libraries for the target. Only the libraries and headers are kept:
 # no tools, tests, terminfo, zlib or libxml2 dependencies for the guest.
 # The same target flags as Mesa's cross file (meson_cross_process_oniro.py).
-toolchain="$work/aarch64-linux-ohos.cmake"
+toolchain="$work/$triple-linux-ohos.cmake"
 cat > "$toolchain" <<EOF
 set(CMAKE_SYSTEM_NAME Linux)
-set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_SYSTEM_PROCESSOR $processor)
 set(CMAKE_SYSROOT "$sysroot")
 set(CMAKE_C_COMPILER "$clang_dir/bin/clang")
 set(CMAKE_CXX_COMPILER "$clang_dir/bin/clang++")
-set(CMAKE_C_COMPILER_TARGET aarch64-linux-ohos)
-set(CMAKE_CXX_COMPILER_TARGET aarch64-linux-ohos)
+set(CMAKE_C_COMPILER_TARGET $triple-linux-ohos)
+set(CMAKE_CXX_COMPILER_TARGET $triple-linux-ohos)
 set(CMAKE_AR "$clang_dir/bin/llvm-ar")
 set(CMAKE_RANLIB "$clang_dir/bin/llvm-ranlib")
-set(CMAKE_C_FLAGS_INIT "-fno-emulated-tls -fPIC")
-set(CMAKE_CXX_FLAGS_INIT "-fno-emulated-tls -fPIC")
-set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld --rtlib=compiler-rt -L$sysroot/usr/lib/aarch64-linux-ohos -L$clang_dir/lib/aarch64-linux-ohos")
+set(CMAKE_C_FLAGS_INIT "-fno-emulated-tls -fPIC $cpu_flags")
+set(CMAKE_CXX_FLAGS_INIT "-fno-emulated-tls -fPIC $cpu_flags")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld --rtlib=compiler-rt -L$sysroot/usr/lib/$triple-linux-ohos -L$clang_dir/lib/$triple-linux-ohos")
 set(CMAKE_SHARED_LINKER_FLAGS_INIT "\${CMAKE_EXE_LINKER_FLAGS_INIT}")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 EOF
 
-build="$work/build-aarch64"
+build="$work/build-$triple"
 rm -rf "$build"
 "$cmake_bin" -G Ninja -S "$src/llvm" -B "$build" \
   -DCMAKE_MAKE_PROGRAM="$ninja_bin" \
@@ -127,10 +140,10 @@ rm -rf "$build"
   -DCMAKE_INSTALL_PREFIX="$prefix" \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   -DLLVM_ENABLE_PIC=ON \
-  -DLLVM_TARGETS_TO_BUILD=AArch64 \
-  -DLLVM_TARGET_ARCH=AArch64 \
-  -DLLVM_HOST_TRIPLE=aarch64-unknown-linux-ohos \
-  -DLLVM_DEFAULT_TARGET_TRIPLE=aarch64-unknown-linux-ohos \
+  -DLLVM_TARGETS_TO_BUILD=$backend \
+  -DLLVM_TARGET_ARCH=$backend \
+  -DLLVM_HOST_TRIPLE=$llvm_triple \
+  -DLLVM_DEFAULT_TARGET_TRIPLE=$llvm_triple \
   -DLLVM_BUILD_TOOLS=OFF \
   -DLLVM_BUILD_UTILS=OFF \
   -DLLVM_INCLUDE_TESTS=OFF \
@@ -154,8 +167,8 @@ rm -rf "$build"
 cat > "$prefix/BUILD_INFO" <<EOF
 llvm ${LLVM_VERSION} (${LLVM_URL})
 llvm src sha256 ${LLVM_SRC_SHA256}
-target aarch64-unknown-linux-ohos, backend AArch64, static PIC, Release
+target $llvm_triple, backend $backend, static PIC, Release
 compiler $("$clang_dir/bin/clang" --version | head -1), sysroot out/$product
 EOF
-echo "LLVM ${LLVM_VERSION} for aarch64-linux-ohos installed in $prefix"
+echo "LLVM ${LLVM_VERSION} for $triple-linux-ohos installed in $prefix"
 ls "$prefix/lib" | head
