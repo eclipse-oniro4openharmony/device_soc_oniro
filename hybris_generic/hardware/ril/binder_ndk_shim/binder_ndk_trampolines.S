@@ -25,6 +25,32 @@
     .size   \name, . - \name
 .endm
 
+#elif defined(__arm__)
+
+    .syntax unified
+    .arm
+    .text
+
+    .hidden g_hybris_binder_ndk_fn
+
+.macro  ndk_stub name, idx
+    .balign 4
+    .globl  \name
+    .type   \name, %function
+\name:
+    ldr     ip, .Lslot\@
+.Lpc\@:
+    add     ip, pc, ip
+    ldr     pc, [ip, #(4 * \idx)]
+.Lslot\@:
+    .word   g_hybris_binder_ndk_fn - (.Lpc\@ + 8)
+    .size   \name, . - \name
+.endm
+
+#else
+#error "no binder_ndk trampolines for this architecture"
+#endif
+
     ndk_stub ABinderProcess_handlePolledCommands, 0
     ndk_stub ABinderProcess_isThreadPoolStarted, 1
     ndk_stub ABinderProcess_joinThreadPool, 2
@@ -167,9 +193,5 @@
     ndk_stub AStatus_getStatus, 139
     ndk_stub AStatus_isOk, 140
     ndk_stub AStatus_newOk, 141
-
-#else
-#error "binder_ndk trampolines are aarch64-only"
-#endif
 
     .section .note.GNU-stack,"",%progbits

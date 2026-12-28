@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Eclipse Oniro for OpenHarmony contributors.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Emit the aarch64 tail-jump trampolines that let AOSP-generated AIDL code
+# Emit the aarch64 and 32-bit ARM tail-jump trampolines that let AOSP-generated AIDL code
 # — which is compiled for OHOS/musl but calls libbinder_ndk's C ABI — reach
 # the Halium container's bionic libbinder_ndk.so through libhybris.
 #
@@ -19,6 +19,8 @@
 # is untouched, and x16/x17 are the AAPCS64 intra-procedure-call scratch
 # registers, so clobbering them across the branch is legal.  That is why
 # 142 different prototypes need no per-symbol knowledge at all.
+# The ARM stubs do the same through ip (r12), the AAPCS32 scratch register;
+# "ldr pc" switches to Thumb when the target is a Thumb function.
 #
 # Inputs:  binder_ndk_symbols.txt — the C-ABI exports of the container's
 #          libbinder_ndk.so (`nm -D --defined-only`, filtered to the
@@ -69,6 +71,32 @@ EOF
     .size   \name, . - \name
 .endm
 
+#elif defined(__arm__)
+
+    .syntax unified
+    .arm
+    .text
+
+    .hidden g_hybris_binder_ndk_fn
+
+.macro  ndk_stub name, idx
+    .balign 4
+    .globl  \name
+    .type   \name, %function
+\name:
+    ldr     ip, .Lslot\@
+.Lpc\@:
+    add     ip, pc, ip
+    ldr     pc, [ip, #(4 * \idx)]
+.Lslot\@:
+    .word   g_hybris_binder_ndk_fn - (.Lpc\@ + 8)
+    .size   \name, . - \name
+.endm
+
+#else
+#error "no binder_ndk trampolines for this architecture"
+#endif
+
 EOF
     i=0
     for s in "${SYMS[@]}"; do
@@ -76,10 +104,6 @@ EOF
         i=$((i + 1))
     done
     cat <<'EOF'
-
-#else
-#error "binder_ndk trampolines are aarch64-only"
-#endif
 
     .section .note.GNU-stack,"",%progbits
 EOF

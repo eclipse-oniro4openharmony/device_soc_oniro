@@ -254,8 +254,13 @@ HybrisComposerVdiImpl::~HybrisComposerVdiImpl()
 void HybrisComposerVdiImpl::PreloadGrallocMapper()
 {
     static const char* kMapperPaths[] = {
+#if defined(__LP64__)
         "/android/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so",
         "/android/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl.so",
+#else
+        /* 32-bit Qualcomm watch vendors (Android 9): gralloc1 behind mapper 2.0. */
+        "/android/vendor/lib/hw/android.hardware.graphics.mapper@2.0-impl.so",
+#endif
         nullptr,
     };
     for (int i = 0; kMapperPaths[i] != nullptr; i++) {

@@ -46,6 +46,7 @@ std::once_flag g_once;
  * this variable lazily on first use, so setting it affects only our process.
  */
 constexpr const char *HYBRIS_PATH_ENV = "HYBRIS_LD_LIBRARY_PATH";
+#if defined(__LP64__)
 constexpr const char *RIL_SEARCH_PATH =
     "/android/system/lib64:"
     "/android/vendor/lib64:"
@@ -53,6 +54,15 @@ constexpr const char *RIL_SEARCH_PATH =
     "/android/odm/lib64:"
     "/apex/com.android.vndk.v34/lib64:"
     "/apex/com.android.i18n/lib64";
+#else
+/* The Oppo Watch: Android 9, 32-bit, no APEXes. */
+constexpr const char *RIL_SEARCH_PATH =
+    "/android/system/lib:"
+    "/android/vendor/lib:"
+    "/android/vendor/lib/hw:"
+    "/android/system/lib/vndk-28:"
+    "/android/system/lib/vndk-sp-28";
+#endif
 
 void Bind()
 {

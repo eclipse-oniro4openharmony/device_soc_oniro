@@ -41,7 +41,11 @@ static bool LoadHybrisHardware()
     if (g_libhw) return true;
     static const char *paths[] = {
         "libhardware.z.so",
+#if defined(__LP64__)
         "/system/lib64/libhardware.z.so",
+#else
+        "/system/lib/libhardware.z.so",
+#endif
         "/system/lib/libhardware.z.so",
         "libhardware.so",
         nullptr,

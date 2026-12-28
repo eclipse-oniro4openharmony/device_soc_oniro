@@ -99,8 +99,9 @@ ohos_shared_library("libdisplay_buffer_vdi_impl") {
   ]
 
   deps = [
+    # not libhardware: nothing here calls it, and on 32-bit ARM its exported
+    # unwinder would make it a dependency that deps_guard rejects
     "//third_party/libhybris/hybris/gralloc:libgralloc",
-    "//third_party/libhybris/hybris/hardware:libhardware",
     "//third_party/libhybris/hybris/common:libhybris-common",
   ]
 

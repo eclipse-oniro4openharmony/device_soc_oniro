@@ -46,6 +46,7 @@
 
 /* android_dlopen from libhybris-common — forward declaration matches binding.h */
 extern "C" void* android_dlopen(const char* filename, int flags);
+extern "C" char* android_dlerror(void);
 
 namespace OHOS {
 namespace HDI {
@@ -359,7 +360,7 @@ static int32_t ValidateAllocInfo(const AllocInfo& info)
 static void StoreNativeHandle(BufferHandle* bh, buffer_handle_t native, int32_t owner)
 {
     uint32_t offset = bh->reserveFds + bh->reserveInts - kPtrSlots;
-    uintptr_t p = reinterpret_cast<uintptr_t>(native);
+    uint64_t p = reinterpret_cast<uintptr_t>(native); /* two slots, also on 32-bit */
     bh->reserve[offset]     = static_cast<int32_t>(p & 0xFFFFFFFFu);
     bh->reserve[offset + 1] = static_cast<int32_t>(p >> 32u);
     bh->reserve[offset + 2] = native ? static_cast<int32_t>(getpid()) : 0;
@@ -378,12 +379,12 @@ static buffer_handle_t LoadNativeHandle(const BufferHandle& bh, int32_t* owner =
     if (bh.reserve[offset + 2] != static_cast<int32_t>(getpid())) {
         return nullptr;
     }
-    uintptr_t lo = static_cast<uint32_t>(bh.reserve[offset]);
-    uintptr_t hi = static_cast<uint32_t>(bh.reserve[offset + 1]);
+    uint64_t lo = static_cast<uint32_t>(bh.reserve[offset]);
+    uint64_t hi = static_cast<uint32_t>(bh.reserve[offset + 1]);
     if (owner != nullptr) {
         *owner = bh.reserve[offset + 3];
     }
-    return reinterpret_cast<buffer_handle_t>(lo | (hi << 32u));
+    return reinterpret_cast<buffer_handle_t>(static_cast<uintptr_t>(lo | (hi << 32u)));
 }
 
 /* ─── Gralloc mapper pre-load (same fix as test_hwcomposer) ──────────────── */
@@ -406,11 +407,18 @@ static buffer_handle_t LoadNativeHandle(const BufferHandle& bh, int32_t* owner =
 static bool PreloadGrallocMapper()
 {
     static const char* kMapperPaths[] = {
+#if defined(__LP64__)
         "/android/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so",
         "/android/vendor/lib64/hw/android.hardware.graphics.mapper@4.0-impl.so",
         /* Pixel 6a (Android 17 vendor): AIDL allocator + the stable-C mapper
          * libui's Gralloc5 path loads as mapper.<suffix>.so. */
         "/android/vendor/lib64/hw/mapper.pixel.so",
+#else
+        /* 32-bit Qualcomm watch vendors (Android 9): hybris gralloc opens this
+         * gralloc1 module itself and never goes through the HIDL mapper. */
+        "/android/vendor/lib/hw/gralloc.msm8909.so",
+        "/android/vendor/lib/hw/android.hardware.graphics.mapper@2.0-impl.so",
+#endif
         nullptr,
     };
 
@@ -420,6 +428,8 @@ static bool PreloadGrallocMapper()
             DISPLAY_LOGI("Pre-loaded gralloc mapper: %{public}s", kMapperPaths[i]);
             return true;
         }
+        const char* why = android_dlerror();
+        DISPLAY_LOGW("gralloc mapper %{public}s: %{public}s", kMapperPaths[i], why ? why : "no error text");
     }
     DISPLAY_LOGW("Could not pre-load gralloc mapper; using direct DMA-BUF fd mapping");
     return false;

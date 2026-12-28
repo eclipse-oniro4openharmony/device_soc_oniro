@@ -49,13 +49,22 @@ static int32_t RenderGetRenderPosition(struct IAudioRenderVdi *self,
         time->tvSec = 0; time->tvNSec = 0;
         return HDF_SUCCESS;
     }
-    struct timespec ts = {};
     uint64_t fr = 0;
+#if defined(__LP64__)
+    struct timespec ts = {};
     int rc = r->stream->get_presentation_position(r->stream, &fr, &ts);
     if (rc != 0) return HDF_FAILURE;
-    *frames = fr;
     time->tvSec = ts.tv_sec;
     time->tvNSec = ts.tv_nsec;
+#else
+    // The HAL writes a 32-bit bionic timespec; musl's has a 64-bit tv_sec.
+    int32_t ts[2] = {};
+    int rc = r->stream->get_presentation_position(r->stream, &fr, reinterpret_cast<struct timespec *>(ts));
+    if (rc != 0) return HDF_FAILURE;
+    time->tvSec = ts[0];
+    time->tvNSec = ts[1];
+#endif
+    *frames = fr;
     return HDF_SUCCESS;
 }
 
