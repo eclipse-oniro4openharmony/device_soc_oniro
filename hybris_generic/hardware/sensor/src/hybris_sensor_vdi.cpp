@@ -134,14 +134,26 @@ struct ContainerMapEntry {
     int32_t androidType;
     int32_t ohosType;
     int reportCount;
+    bool mcuHubOnly; /* only offered by the Oppo Watch's hub */
 };
 constexpr ContainerMapEntry CONTAINER_MAP[] = {
-    { 1, HDF_SENSOR_TYPE_ACCELEROMETER, 3 },
-    { 2, HDF_SENSOR_TYPE_MAGNETIC_FIELD, 3 },
-    { 4, HDF_SENSOR_TYPE_GYROSCOPE, 3 },
-    { 5, HDF_SENSOR_TYPE_AMBIENT_LIGHT, 3 },
-    { 6, HDF_SENSOR_TYPE_BAROMETER, 1 },
-    { 8, HDF_SENSOR_TYPE_PROXIMITY, 1 },
+    { 1, HDF_SENSOR_TYPE_ACCELEROMETER, 3, false },
+    { 2, HDF_SENSOR_TYPE_MAGNETIC_FIELD, 3, false },
+    { 4, HDF_SENSOR_TYPE_GYROSCOPE, 3, false },
+    { 5, HDF_SENSOR_TYPE_AMBIENT_LIGHT, 3, false },
+    { 6, HDF_SENSOR_TYPE_BAROMETER, 1, false },
+    { 8, HDF_SENSOR_TYPE_PROXIMITY, 1, false },
+    /* The watch's hub does the fusion and the body sensors itself, at a
+     * fraction of what the CPU would need. */
+    { 3, HDF_SENSOR_TYPE_ORIENTATION, 3, true },
+    { 9, HDF_SENSOR_TYPE_GRAVITY, 3, true },
+    { 10, HDF_SENSOR_TYPE_LINEAR_ACCELERATION, 3, true },
+    { 11, HDF_SENSOR_TYPE_ROTATION_VECTOR, 4, true },
+    { 17, HDF_SENSOR_TYPE_SIGNIFICANT_MOTION, 1, true },
+    { 18, HDF_SENSOR_TYPE_PEDOMETER_DETECTION, 1, true },
+    { 19, HDF_SENSOR_TYPE_PEDOMETER, 1, true },
+    { 21, HDF_SENSOR_TYPE_HEART_RATE, 1, true },
+    { 34, HDF_SENSOR_TYPE_WEAR_DETECTION, 1, true },
 };
 /* How long the sensor SA's list request waits for the container's
  * SensorService: the SA starts before the container does. */
@@ -416,6 +428,9 @@ private:
         bool ok = HybrisSensor::SensorClientConnect(list, &HybrisSensorVdi::ContainerSink, this);
         std::lock_guard<std::mutex> lock(mutex_);
         for (const auto &m : CONTAINER_MAP) {
+            if (m.mcuHubOnly && !HybrisSensor::SensorClientIsMcuHub()) {
+                continue;
+            }
             const HybrisSensor::ContainerSensor *pick = nullptr;
             for (const auto &s : list) {
                 if (s.type != m.androidType) {

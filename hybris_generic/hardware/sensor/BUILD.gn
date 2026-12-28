@@ -31,6 +31,7 @@ ohos_source_set("sensor_container_client") {
   sources = [
     "$ril_dir/src/hybris_ril_dl.cpp",
     "src/hybris_sensor_client.cpp",
+    "src/hybris_sensor_mcu.cpp",
   ]
 
   include_dirs = [ "$ril_dir/include" ]

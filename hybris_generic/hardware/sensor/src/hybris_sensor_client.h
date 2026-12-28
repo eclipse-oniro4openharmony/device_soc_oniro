@@ -52,8 +52,10 @@ struct ContainerEvent {
 using ContainerEventSink = void (*)(const ContainerEvent &event, void *ctx);
 
 /* True when the device configuration (init.<device>.cfg) selects this
- * backend: hybris.sensor.backend=sensorservice. */
+ * client: hybris.sensor.backend=sensorservice, or mcuhub for the Oppo
+ * Watch's sensor hub (hybris_sensor_mcu.cpp). */
 bool SensorClientWanted();
+bool SensorClientIsMcuHub();
 
 /*
  * Connects to the Halium container's sensor service, reads its sensor list

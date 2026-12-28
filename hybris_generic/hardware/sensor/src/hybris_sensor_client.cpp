@@ -52,6 +52,7 @@
 
 #include "hybris_ril_dl.h"
 #include "hybris_ril_log.h"
+#include "hybris_sensor_mcu.h"
 #include "parameter.h"
 
 namespace OHOS {
@@ -300,17 +301,30 @@ void ReaderLoop()
 
 } // namespace
 
-bool SensorClientWanted()
+static bool BackendIs(const char *name)
 {
     char value[32] = { 0 };
-    return GetParameter("hybris.sensor.backend", "", value, sizeof(value)) > 0 &&
-        strcmp(value, "sensorservice") == 0;
+    return GetParameter("hybris.sensor.backend", "", value, sizeof(value)) > 0 && strcmp(value, name) == 0;
+}
+
+bool SensorClientIsMcuHub()
+{
+    static const bool mcu = BackendIs("mcuhub");
+    return mcu;
+}
+
+bool SensorClientWanted()
+{
+    return SensorClientIsMcuHub() || BackendIs("sensorservice");
 }
 
 bool SensorClientConnect(std::vector<ContainerSensor> &sensors, ContainerEventSink sink, void *ctx)
 {
-    State &s = S();
     WaitForContainer();
+    if (SensorClientIsMcuHub()) {
+        return McuConnect(sensors, sink, ctx);
+    }
+    State &s = S();
     std::lock_guard<std::mutex> guard(s.lock);
     if (!LoadApi(s.api)) {
         return false;
@@ -351,6 +365,9 @@ bool SensorClientConnect(std::vector<ContainerSensor> &sensors, ContainerEventSi
 
 bool SensorClientEnable(int32_t handle, int32_t samplingPeriodUs, int64_t maxReportLatencyUs)
 {
+    if (SensorClientIsMcuHub()) {
+        return McuEnable(handle, samplingPeriodUs, maxReportLatencyUs);
+    }
     State &s = S();
     std::lock_guard<std::mutex> guard(s.lock);
     s.active[handle] = { samplingPeriodUs, maxReportLatencyUs };
@@ -366,6 +383,9 @@ bool SensorClientEnable(int32_t handle, int32_t samplingPeriodUs, int64_t maxRep
 
 bool SensorClientDisable(int32_t handle)
 {
+    if (SensorClientIsMcuHub()) {
+        return McuDisable(handle);
+    }
     State &s = S();
     std::lock_guard<std::mutex> guard(s.lock);
     s.active.erase(handle);
